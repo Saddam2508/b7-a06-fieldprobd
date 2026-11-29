@@ -1,0 +1,21 @@
+model User {
+  id           String       @id @default(uuid())
+  name         String       @db.VarChar(255)
+  email        String       @unique
+  password     String
+  activeStatus ActiveStatus @default(UNBAN)
+  role         Role         @default(CUSTOMER)
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+  profile      Profile?
+
+  // Customer side relations
+  bookings  Booking[]  @relation("CustomerBookings")
+  reviews   Review[]   @relation("CustomerReviews")
+
+  // Technician side relation (1-1)
+  technicianProfile TechnicianProfile?
+  payments  Payment[]
+
+  @@map("users")
+}

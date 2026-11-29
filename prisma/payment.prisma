@@ -1,0 +1,23 @@
+model Payment {
+  id                   String        @id @default(uuid())
+
+  bookingId            String?       @unique
+  booking              Booking?      @relation(fields: [bookingId], references: [id])
+
+  stripeCustomerId     String        @unique
+  stripeSubscriptionId String?       @unique
+
+  userId               String        @unique
+  user                 User           @relation(fields: [userId], references: [id])
+
+  amount               Float
+  method               PaymentMethod
+
+  status               PaymentStatus @default(PENDING)
+
+  transactionId        String?       @unique
+  paidAt               DateTime?
+  createdAt             DateTime      @default(now())
+
+  @@map("payments")
+}

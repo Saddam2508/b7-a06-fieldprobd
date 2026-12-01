@@ -9,6 +9,7 @@ import { notFound } from "./middlewares/notFound";
 import { userRoutes } from "./modules/user/user.route";
 import { authRoutes } from "./modules/auth/auth.routes";
 import { serviceRoutes } from "./modules/service/service.route";
+import { serviceCategoryRoutes } from "./modules/service-category/serviceCategory.route";
 
 const app: Application = express();
 
@@ -33,6 +34,7 @@ app.get("/", (req: Request, res: Response) => {
 app.use("/api/auth", userRoutes);
 app.use("/api/auth", authRoutes);
 app.use("/api/services", serviceRoutes);
+app.use("/api/categories", serviceCategoryRoutes);
 app.use(notFound);
 
 app.use(globalErrorHandler);

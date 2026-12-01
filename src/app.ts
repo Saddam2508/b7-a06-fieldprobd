@@ -14,6 +14,7 @@ import { profileRoutes } from "./modules/profile/profile.route";
 import { technicianRoutes } from "./modules/technician/technician.route";
 import { availabilityRoutes } from "./modules/availability/availability.route";
 import { bookingRoutes } from "./modules/booking/booking.route";
+import { paymentRoutes } from "./modules/payment/payment.route";
 
 const app: Application = express();
 
@@ -43,6 +44,7 @@ app.use("/api/categories", serviceCategoryRoutes);
 app.use("/api/technicians", technicianRoutes);
 app.use("/api", availabilityRoutes);
 app.use("/api/bookings", bookingRoutes);
+app.use("/api/payments", paymentRoutes);
 app.use(notFound);
 
 app.use(globalErrorHandler);

@@ -1,7 +1,14 @@
-node_modules
-# Keep environment variables out of version control
+node_modules/
 
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Prisma
 /generated/prisma
 
-.vercel
+# Vercel
+.vercel/
+
 config.bat

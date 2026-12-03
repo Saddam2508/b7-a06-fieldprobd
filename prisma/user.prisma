@@ -10,12 +10,12 @@ model User {
   profile      Profile?
 
   // Customer side relations
-  bookings  Booking[]  @relation("CustomerBookings")
-  reviews   Review[]   @relation("CustomerReviews")
+  bookings Booking[] @relation("CustomerBookings")
+  reviews  Review[]  @relation("CustomerReviews")
 
   // Technician side relation (1-1)
   technicianProfile TechnicianProfile?
-  payments  Payment[]
+  payments          Payment[]
 
   @@map("users")
 }

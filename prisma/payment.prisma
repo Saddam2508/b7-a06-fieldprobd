@@ -21,8 +21,9 @@ model Payment {
   transactionId String?   @unique
   paidAt        DateTime?
 
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  createdAt              DateTime                @default(now())
+  updatedAt              DateTime                @updatedAt
+  paymentVoucherDelivery PaymentVoucherDelivery?
 
   @@index([userId])
   @@index([status])

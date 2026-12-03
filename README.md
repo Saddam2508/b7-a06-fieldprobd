@@ -1,4 +1,4 @@
-# FixItNow
+# FieldProBD
 
 A backend API for a home-service booking platform that connects **customers** with **technicians** (plumbing, electrical, cleaning, painting, and more). Customers can browse services, book technicians, pay online, and leave reviews. Technicians manage their profile, availability, and bookings. Admins moderate users and service categories.
 

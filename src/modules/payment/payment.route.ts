@@ -1,3 +1,4 @@
+
 import { Router } from "express";
 import { auth } from "../../middlewares/auth";
 import { Role } from "../../../generated/prisma/enums";
@@ -5,55 +6,42 @@ import { paymentController } from "./payment.controller";
 
 const router = Router();
 
-router.post("/create", auth(Role.CUSTOMER), paymentController.createPayment);
-
-router.post("/confirm", paymentController.confirmPayment);
-
-router.post(
-  "/checkout",
-  auth(Role.CUSTOMER, Role.TECHNICIAN, Role.ADMIN),
-  paymentController.creteCheckoutSession,
-);
-
+// Stripe Webhook
 router.post("/webhook", paymentController.handleWebhook);
+
+// Customer: Create Booking Checkout Session
 router.post(
   "/checkout/:bookingId",
   auth(Role.CUSTOMER),
   paymentController.createBookingCheckoutSession,
 );
 
-router.get(
-  "/",
-  auth(Role.CUSTOMER, Role.TECHNICIAN, Role.ADMIN),
-  paymentController.getAllPayments,
-);
-
+// Customer: Verify Stripe Checkout Session
 router.get(
   "/verify-session",
   auth(Role.CUSTOMER),
   paymentController.verifyBookingCheckoutSession,
 );
 
+// Get Payments (Role-based filtering in Service)
 router.get(
-  "/:id",
+  "/",
   auth(Role.CUSTOMER, Role.TECHNICIAN, Role.ADMIN),
-  paymentController.getSinglePayment,
+  paymentController.getAllPayments,
 );
 
+// Get Payment by Booking
 router.get(
   "/booking/:bookingId",
   auth(Role.CUSTOMER, Role.TECHNICIAN, Role.ADMIN),
   paymentController.getPaymentByBooking,
 );
 
-router.patch("/:id", auth(Role.ADMIN), paymentController.updatePayment);
-
-router.patch(
-  "/:id/status",
-  auth(Role.ADMIN),
-  paymentController.updatePaymentStatus,
+// Get Single Payment
+router.get(
+  "/:id",
+  auth(Role.CUSTOMER, Role.TECHNICIAN, Role.ADMIN),
+  paymentController.getSinglePayment,
 );
-
-router.delete("/:id", auth(Role.ADMIN), paymentController.deletePayment);
 
 export const paymentRoutes = router;

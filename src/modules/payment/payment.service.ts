@@ -577,8 +577,18 @@ const createBookingCheckoutSession = async (
       sessionId: session.id,
     };
   } catch (error) {
-    // Expire Stripe session if database update fails
+    const err = error as any;
 
+    // প্রথমেই মূল error log করুন
+    console.error("PAYMENT_CREATE_ERROR", {
+      code: err.code,
+      meta: err.meta,
+      driverAdapterError: err.meta?.driverAdapterError,
+    });
+
+    console.dir(err.meta?.driverAdapterError, { depth: 10 });
+
+    // Stripe session expire করুন
     if (session) {
       try {
         await stripe.checkout.sessions.expire(session.id);
@@ -587,25 +597,20 @@ const createBookingCheckoutSession = async (
       }
     }
 
-    await prisma.payment.update({
-      where: {
-        id: payment.id,
-      },
-      data: {
-        status: PaymentStatus.FAILED,
-        stripeSessionId: null,
-      },
-    });
-
-    const err = error as any;
-
-    console.error("PAYMENT_CREATE_ERROR", {
-      code: err.code,
-      meta: err.meta,
-      driverAdapterError: err.meta?.driverAdapterError,
-    });
-
-    console.dir(err.meta?.driverAdapterError, { depth: 10 });
+    // Payment তৈরি হয়ে থাকলে তবেই update করুন
+    if (payment?.id) {
+      try {
+        await prisma.payment.update({
+          where: { id: payment.id },
+          data: {
+            status: PaymentStatus.FAILED,
+            stripeSessionId: null,
+          },
+        });
+      } catch (updateError) {
+        console.error("PAYMENT_FAILURE_UPDATE_ERROR", updateError);
+      }
+    }
 
     throw error;
   }

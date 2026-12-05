@@ -1,4 +1,4 @@
-
+import { randomUUID } from "node:crypto";
 import { Stripe } from "stripe";
 import { PaymentStatus, Role } from "../../../generated/prisma/enums";
 import config from "../../config";
@@ -107,21 +107,21 @@ const handleWebhook = async (payload: Buffer, signature: string) => {
   }
 
   try {
- await prisma.$transaction(async (tx) => {
-  // Workaround for missing transaction-client delegate typing
-  const webhookEventDelegate = (
-    tx as unknown as {
-      paymentWebhookEvent: typeof prisma.paymentWebhookEvent;
-    }
-  ).paymentWebhookEvent;
+    await prisma.$transaction(async (tx) => {
+      // Workaround for missing transaction-client delegate typing
+      const webhookEventDelegate = (
+        tx as unknown as {
+          paymentWebhookEvent: typeof prisma.paymentWebhookEvent;
+        }
+      ).paymentWebhookEvent;
 
-  // Record event for idempotency
-  await webhookEventDelegate.create({
-    data: {
-      eventId: event.id,
-      eventType: event.type,
-    },
-  });
+      // Record event for idempotency
+      await webhookEventDelegate.create({
+        data: {
+          eventId: event.id,
+          eventType: event.type,
+        },
+      });
 
       switch (event.type) {
         case "checkout.session.completed":
@@ -508,6 +508,7 @@ const createBookingCheckoutSession = async (
       })
     : await prisma.payment.create({
         data: {
+          id: randomUUID(),
           bookingId,
           userId,
           amount,

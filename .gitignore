@@ -12,6 +12,4 @@ node_modules/
 config.bat
 .vercel
 
-.env
-.env.*
 !.env.example

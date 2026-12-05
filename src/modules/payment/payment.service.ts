@@ -578,12 +578,30 @@ const createBookingCheckoutSession = async (
     };
   } catch (error) {
     const err = error as any;
+    const driverError = err.meta?.driverAdapterError;
+    const cause = driverError?.cause;
 
-    // প্রথমেই মূল error log করুন
-    console.error("PAYMENT_CREATE_ERROR", {
-      code: err.code,
-      meta: err.meta,
-      driverAdapterError: err.meta?.driverAdapterError,
+    console.error("PAYMENT_CREATE_DIAGNOSTIC", {
+      prismaCode: err.code,
+      modelName: err.meta?.modelName,
+      driverErrorName: driverError?.name,
+      driverErrorMessage: driverError?.message,
+      causeName: cause?.name,
+      causeMessage: cause?.message,
+      causeCode: cause?.code,
+      causeDetail: cause?.detail,
+      causeColumn: cause?.column,
+      causeConstraint: cause?.constraint,
+      causeTable: cause?.table,
+      causeProperties: cause
+        ? Object.getOwnPropertyNames(cause).reduce(
+            (result: Record<string, unknown>, key: string) => {
+              result[key] = cause[key];
+              return result;
+            },
+            {},
+          )
+        : null,
     });
 
     console.dir(err.meta?.driverAdapterError, { depth: 10 });

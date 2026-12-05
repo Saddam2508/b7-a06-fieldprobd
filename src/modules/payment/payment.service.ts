@@ -516,6 +516,7 @@ const createBookingCheckoutSession = async (
           stripeCustomerId: customerId,
           method: "STRIPE",
           status: PaymentStatus.PENDING,
+          updatedAt: new Date(),
         },
       });
 

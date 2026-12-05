@@ -578,6 +578,7 @@ const createBookingCheckoutSession = async (
     };
   } catch (error) {
     // Expire Stripe session if database update fails
+
     if (session) {
       try {
         await stripe.checkout.sessions.expire(session.id);
@@ -595,6 +596,16 @@ const createBookingCheckoutSession = async (
         stripeSessionId: null,
       },
     });
+
+    const err = error as any;
+
+    console.error("PAYMENT_CREATE_ERROR", {
+      code: err.code,
+      meta: err.meta,
+      driverAdapterError: err.meta?.driverAdapterError,
+    });
+
+    console.dir(err.meta?.driverAdapterError, { depth: 10 });
 
     throw error;
   }

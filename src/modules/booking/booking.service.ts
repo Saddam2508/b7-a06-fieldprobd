@@ -10,12 +10,19 @@ const createBookingIntoDB = async (
   customerId: string,
   payload: TCreateBooking,
 ) => {
+  const scheduledAt = new Date(payload.date);
+
+  // Validate booking date
+  if (Number.isNaN(scheduledAt.getTime())) {
+    throw new Error("Invalid booking date");
+  }
+
   const booking = await prisma.booking.create({
     data: {
       customerId,
       technicianId: payload.technicianId,
       serviceId: payload.serviceId,
-      scheduledAt: new Date(payload.scheduledAt),
+      scheduledAt,
     },
   });
 

@@ -3,7 +3,7 @@ import { BookingStatus } from "../../../generated/prisma/enums";
 export type TCreateBooking = {
   technicianId: string;
   serviceId: string;
-  scheduledAt: string; // ISO date string
+  date: string;
 };
 
 export type TUpdateBooking = {

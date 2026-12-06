@@ -491,22 +491,31 @@ const createBookingCheckoutSession = async (
 
   // Create or reuse Payment Record
   const payment = booking.payment
-    ? await prisma.payment.update({
-        where: {
-          id: booking.payment.id,
-        },
-        data: {
-          amount,
-          currency: "bdt",
-          stripeCustomerId: customerId,
-          method: "STRIPE",
-          status: PaymentStatus.PENDING,
-          transactionId: null,
-          stripeSessionId: null,
-          paidAt: null,
-        },
-      })
-    : await prisma.payment.create({
+  ? await prisma.payment.update({
+      where: { id: booking.payment.id },
+      data: {
+        amount,
+        currency: "bdt",
+        stripeCustomerId: customerId,
+        method: "STRIPE",
+        status: PaymentStatus.PENDING,
+        transactionId: null,
+        stripeSessionId: null,
+        paidAt: null,
+      },
+    })
+  : await (async () => {
+      console.log("BEFORE_PAYMENT_CREATE:", {
+        bookingId,
+        userId,
+        amount,
+        currency: "bdt",
+        stripeCustomerId: customerId,
+        method: "STRIPE",
+        status: PaymentStatus.PENDING,
+      });
+
+      return prisma.payment.create({
         data: {
           bookingId,
           userId,
@@ -517,6 +526,7 @@ const createBookingCheckoutSession = async (
           status: PaymentStatus.PENDING,
         },
       });
+    })();
 
   let session: Stripe.Checkout.Session | null = null;
 

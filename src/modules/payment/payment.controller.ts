@@ -20,6 +20,7 @@ const createBookingCheckoutSession = catchAsync(
       throw new Error("Valid booking ID is required");
     }
 
+    console.log("testing payment session");
     const result = await paymentService.createBookingCheckoutSession(
       bookingId,
       userId,

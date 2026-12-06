@@ -418,6 +418,7 @@ const createBookingCheckoutSession = async (
   bookingId: string,
   userId: string,
 ) => {
+  console.log("🔥 CHECKOUT FUNCTION UPDATED - DEBUG TEST");
   const booking = await prisma.booking.findUnique({
     where: {
       id: bookingId,

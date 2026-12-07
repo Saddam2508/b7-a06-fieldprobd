@@ -9,6 +9,7 @@ import { Role } from "../../../generated/prisma/enums";
 // Create Stripe Checkout Session for a Booking
 const createBookingCheckoutSession = catchAsync(
   async (req: Request, res: Response) => {
+    console.error("CHECKOUT_CONTROLLER_HIT_789");
     const { bookingId } = req.params;
     const userId = req.user?.id;
 

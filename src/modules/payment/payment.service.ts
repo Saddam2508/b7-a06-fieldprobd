@@ -414,11 +414,208 @@ const getPaymentByBookingFromDB = async (
 // 5. Create Booking Checkout Session
 // --------------------------------------------------
 
+// const createBookingCheckoutSession = async (
+//   bookingId: string,
+//   userId: string,
+// ) => {
+//   const booking = await prisma.booking.findUnique({
+//     where: {
+//       id: bookingId,
+//     },
+//     include: {
+//       customer: true,
+//       service: true,
+//       payment: true,
+//     },
+//   });
+
+//   if (!booking) {
+//     throw new Error("Booking not found");
+//   }
+
+//   // Verify customer ownership
+//   if (booking.customerId !== userId) {
+//     throw new Error("You are not authorized to pay for this booking");
+//   }
+
+//   // Only completed bookings can be paid
+//   if (booking.status !== "COMPLETED") {
+//     throw new Error("Payment is only available after service completion");
+//   }
+
+//   if (booking.payment?.status === PaymentStatus.PAID) {
+//     throw new Error("This booking has already been paid");
+//   }
+
+//   if (booking.payment?.status === PaymentStatus.PENDING) {
+//     throw new Error("A payment is already pending for this booking");
+//   }
+
+//   // Amount comes from database, never from client
+//   const amount = Number(booking.service.price);
+//   const amountInPaisa = Math.round(amount * 100);
+
+//   if (!Number.isFinite(amountInPaisa) || amountInPaisa <= 0) {
+//     throw new Error("Invalid booking service price");
+//   }
+
+//   const user = booking.customer;
+
+//   // Reuse existing Stripe Customer
+//   const existingStripeCustomer = await prisma.payment.findFirst({
+//     where: {
+//       userId,
+//       stripeCustomerId: {
+//         not: "",
+//       },
+//     },
+//     select: {
+//       stripeCustomerId: true,
+//     },
+//   });
+
+//   let customerId = existingStripeCustomer?.stripeCustomerId;
+
+//   // Create Stripe Customer if not exists
+//   if (!customerId) {
+//     const customer = await stripe.customers.create({
+//       email: user.email,
+//       name: user.name,
+//       metadata: {
+//         userId,
+//       },
+//     });
+
+//     customerId = customer.id;
+//   }
+
+//   // Create or reuse Payment Record
+//   const payment = booking.payment
+//   ? await prisma.payment.update({
+//       where: { id: booking.payment.id },
+//       data: {
+//         amount,
+//         currency: "bdt",
+//         stripeCustomerId: customerId,
+//         method: "STRIPE",
+//         status: PaymentStatus.PENDING,
+//         transactionId: null,
+//         stripeSessionId: null,
+//         paidAt: null,
+//       },
+//     })
+//   : await (async () => {
+//       console.log("BEFORE_PAYMENT_CREATE:", {
+//         bookingId,
+//         userId,
+//         amount,
+//         currency: "bdt",
+//         stripeCustomerId: customerId,
+//         method: "STRIPE",
+//         status: PaymentStatus.PENDING,
+//       });
+
+//       return prisma.payment.create({
+//         data: {
+//           bookingId,
+//           userId,
+//           amount,
+//           currency: "bdt",
+//           stripeCustomerId: customerId,
+//           method: "STRIPE",
+//           status: PaymentStatus.PENDING,
+//         },
+//       });
+//     })();
+
+//   let session: Stripe.Checkout.Session | null = null;
+
+
+
+  
+//   try {
+//     session = await stripe.checkout.sessions.create({
+//       customer: customerId,
+//       mode: "payment",
+
+//       line_items: [
+//         {
+//           price_data: {
+//             currency: "bdt",
+//             product_data: {
+//               name: booking.service.title,
+//               ...(booking.service.description
+//                 ? {
+//                     description: booking.service.description,
+//                   }
+//                 : {}),
+//             },
+//             unit_amount: amountInPaisa,
+//           },
+//           quantity: 1,
+//         },
+//       ],
+
+//       payment_method_types: ["card"],
+
+//       success_url: `${config.app_url}/dashboard/customer/payments/success?session_id={CHECKOUT_SESSION_ID}`,
+
+//       cancel_url: `${config.app_url}/dashboard/customer/payments/cancel`,
+
+//       metadata: {
+//         paymentId: payment.id,
+//         bookingId,
+//         userId,
+//       },
+//     });
+
+//     if (!session.url) {
+//       throw new Error("Unable to create Stripe Checkout URL");
+//     }
+
+//     // Save Stripe Session ID in Database
+//     await prisma.payment.update({
+//       where: {
+//         id: payment.id,
+//       },
+//       data: {
+//         stripeSessionId: session.id,
+//       },
+//     });
+
+//     return {
+//       paymentUrl: session.url,
+//       sessionId: session.id,
+//     };
+//   } catch (error) {
+//     // Expire Stripe session if database update fails
+//     if (session) {
+//       try {
+//         await stripe.checkout.sessions.expire(session.id);
+//       } catch (expireError) {
+//         console.error("Unable to expire Stripe Session:", expireError);
+//       }
+//     }
+
+//     await prisma.payment.update({
+//       where: {
+//         id: payment.id,
+//       },
+//       data: {
+//         status: PaymentStatus.FAILED,
+//         stripeSessionId: null,
+//       },
+//     });
+
+//     throw error;
+//   }
+// };
+
+
 const createBookingCheckoutSession = async (
   bookingId: string,
   userId: string,
 ) => {
-  console.log("🔥 CHECKOUT FUNCTION UPDATED - DEBUG TEST");
   const booking = await prisma.booking.findUnique({
     where: {
       id: bookingId,
@@ -490,124 +687,56 @@ const createBookingCheckoutSession = async (
     customerId = customer.id;
   }
 
-  // Create or reuse Payment Record
-  const payment = booking.payment
-  ? await prisma.payment.update({
-      where: { id: booking.payment.id },
-      data: {
-        amount,
-        currency: "bdt",
-        stripeCustomerId: customerId,
-        method: "STRIPE",
-        status: PaymentStatus.PENDING,
-        transactionId: null,
-        stripeSessionId: null,
-        paidAt: null,
-      },
-    })
-  : await (async () => {
-      console.log("BEFORE_PAYMENT_CREATE:", {
-        bookingId,
-        userId,
-        amount,
-        currency: "bdt",
-        stripeCustomerId: customerId,
-        method: "STRIPE",
-        status: PaymentStatus.PENDING,
-      });
+  // ==========================================
+  // TEMPORARY PAYMENT DIAGNOSTIC
+  // ==========================================
 
-      return prisma.payment.create({
-        data: {
-          bookingId,
-          userId,
-          amount,
-          currency: "bdt",
-          stripeCustomerId: customerId,
-          method: "STRIPE",
-          status: PaymentStatus.PENDING,
-        },
-      });
-    })();
+  return {
+    success: true,
+    message: "Payment diagnostic successful",
 
-  let session: Stripe.Checkout.Session | null = null;
+    paymentDiagnostic: {
+      bookingId,
+      userId,
 
-  try {
-    session = await stripe.checkout.sessions.create({
-      customer: customerId,
-      mode: "payment",
+      amount,
+      amountInPaisa,
+      currency: "bdt",
 
-      line_items: [
-        {
-          price_data: {
-            currency: "bdt",
-            product_data: {
-              name: booking.service.title,
-              ...(booking.service.description
-                ? {
-                    description: booking.service.description,
-                  }
-                : {}),
-            },
-            unit_amount: amountInPaisa,
-          },
-          quantity: 1,
-        },
-      ],
+      // Customer ID is masked for safety
+      stripeCustomerIdExists: Boolean(customerId),
+      stripeCustomerIdPrefix: customerId
+        ? customerId.substring(0, 7) + "..."
+        : null,
 
-      payment_method_types: ["card"],
+      method: "STRIPE",
+      status: PaymentStatus.PENDING,
 
-      success_url: `${config.app_url}/dashboard/customer/payments/success?session_id={CHECKOUT_SESSION_ID}`,
+      bookingIdIsNull: bookingId == null,
+      userIdIsNull: userId == null,
+      amountIsNull: amount == null,
+      customerIdIsNull: customerId == null,
 
-      cancel_url: `${config.app_url}/dashboard/customer/payments/cancel`,
+      bookingIdType: typeof bookingId,
+      userIdType: typeof userId,
+      amountType: typeof amount,
+      customerIdType: typeof customerId,
 
-      metadata: {
-        paymentId: payment.id,
-        bookingId,
-        userId,
-      },
-    });
+      bookingStatus: booking.status,
+      bookingPaymentId: booking.payment?.id ?? null,
+      existingPaymentStatus: booking.payment?.status ?? null,
+    },
+  };
 
-    if (!session.url) {
-      throw new Error("Unable to create Stripe Checkout URL");
-    }
+  // ==========================================
+  // END TEMPORARY PAYMENT DIAGNOSTIC
+  // ==========================================
 
-    // Save Stripe Session ID in Database
-    await prisma.payment.update({
-      where: {
-        id: payment.id,
-      },
-      data: {
-        stripeSessionId: session.id,
-      },
-    });
-
-    return {
-      paymentUrl: session.url,
-      sessionId: session.id,
-    };
-  } catch (error) {
-    // Expire Stripe session if database update fails
-    if (session) {
-      try {
-        await stripe.checkout.sessions.expire(session.id);
-      } catch (expireError) {
-        console.error("Unable to expire Stripe Session:", expireError);
-      }
-    }
-
-    await prisma.payment.update({
-      where: {
-        id: payment.id,
-      },
-      data: {
-        status: PaymentStatus.FAILED,
-        stripeSessionId: null,
-      },
-    });
-
-    throw error;
-  }
+  // Original Payment and Stripe Checkout code
+  // Temporarily not executed during diagnostic.
 };
+
+
 
 // --------------------------------------------------
 // 6. Verify Booking Checkout Session

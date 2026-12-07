@@ -9,7 +9,6 @@ import { Role } from "../../../generated/prisma/enums";
 // Create Stripe Checkout Session for a Booking
 const createBookingCheckoutSession = catchAsync(
   async (req: Request, res: Response) => {
-    console.error("CHECKOUT_CONTROLLER_HIT_789");
     const { bookingId } = req.params;
     const userId = req.user?.id;
 
@@ -20,8 +19,6 @@ const createBookingCheckoutSession = catchAsync(
     if (typeof bookingId !== "string" || !bookingId.trim()) {
       throw new Error("Valid booking ID is required");
     }
-
-    console.log("testing payment session");
     const result = await paymentService.createBookingCheckoutSession(
       bookingId,
       userId,

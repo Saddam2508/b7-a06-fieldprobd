@@ -64,6 +64,7 @@ const verifyBookingCheckoutSession = catchAsync(
 // Stripe Webhook
 const handleWebhook = catchAsync(
   async (req: Request, res: Response) => {
+ 
     const signature = req.headers["stripe-signature"];
 
     if (!signature || Array.isArray(signature)) {

@@ -83,9 +83,45 @@ const resendVerificationOtp = catchAsync(
   },
 );
 
+// ========================================
+// FORGOT PASSWORD
+// ========================================
+
+const forgotPassword = catchAsync(
+  async (req: Request, res: Response) => {
+    const result = await authService.forgotPassword(req.body);
+
+    sendResponse(res, {
+      success: true,
+      statusCode: httpStatus.OK,
+      message: result.message,
+      data: result,
+    });
+  },
+);
+
+// ========================================
+// RESET PASSWORD
+// ========================================
+
+const resetPassword = catchAsync(
+  async (req: Request, res: Response) => {
+    const result = await authService.resetPassword(req.body);
+
+    sendResponse(res, {
+      success: true,
+      statusCode: httpStatus.OK,
+      message: result.message,
+      data: result,
+    });
+  },
+);
+
 export const authController = {
   loginUser,
   refreshToken,
   verifyEmail,
-  resendVerificationOtp
+  resendVerificationOtp,
+  forgotPassword,
+  resetPassword 
 };

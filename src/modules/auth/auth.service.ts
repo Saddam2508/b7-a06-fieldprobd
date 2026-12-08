@@ -10,6 +10,8 @@ import {
   IRegisterUser,
   IVerifyEmail,
   IResendVerificationOtp,
+  IForgotPassword,
+  IResetPassword,
 } from "./auth.interface";
 
 // ========================================
@@ -272,6 +274,113 @@ const refreshToken = async (refreshToken: string) => {
   return { accessToken };
 };
 
+
+// ========================================
+// 6. FORGOT PASSWORD
+// ========================================
+
+const forgotPassword = async (payload: IForgotPassword) => {
+  const normalizedEmail = payload.email.trim().toLowerCase();
+
+  const user = await prisma.user.findUnique({
+    where: {
+      email: normalizedEmail,
+    },
+  });
+
+  // Avoid revealing whether an account exists
+  if (!user || !user.isEmailVerified) {
+    return {
+      message:
+        "If an account exists with this email, a password reset OTP has been sent.",
+    };
+  }
+
+  if (user.activeStatus === "BAN") {
+    throw new Error("Your account has been blocked.");
+  }
+
+  const otpResponse = await otpService.sendOtp(
+    normalizedEmail,
+    "PASSWORD_RESET",
+  );
+
+  return {
+    message:
+      "If an account exists with this email, a password reset OTP has been sent.",
+    otp: otpResponse,
+  };
+};
+
+// ========================================
+// 7. RESET PASSWORD
+// ========================================
+
+const resetPassword = async (payload: IResetPassword) => {
+  const {
+    email,
+    otp,
+    newPassword,
+    confirmPassword,
+  } = payload;
+
+  const normalizedEmail = email.trim().toLowerCase();
+
+  // Check password confirmation
+  if (newPassword !== confirmPassword) {
+    throw new Error("New password and confirm password do not match");
+  }
+
+  // Password validation
+  if (newPassword.length < 8) {
+    throw new Error("Password must be at least 8 characters long");
+  }
+
+  const user = await prisma.user.findUnique({
+    where: {
+      email: normalizedEmail,
+    },
+  });
+
+  if (!user) {
+    throw new Error("Invalid password reset request");
+  }
+
+  if (!user.isEmailVerified) {
+    throw new Error("Please verify your email first.");
+  }
+
+  if (user.activeStatus === "BAN") {
+    throw new Error("Your account has been blocked.");
+  }
+
+  // Verify password reset OTP
+  await otpService.verifyOtp(
+    normalizedEmail,
+    "PASSWORD_RESET",
+    otp,
+  );
+
+  // Hash new password
+  const hashedPassword = await bcrypt.hash(
+    newPassword,
+    Number(config.bcrypt_salt_rounds || 10),
+  );
+
+  // Update password
+  await prisma.user.update({
+    where: {
+      id: user.id,
+    },
+    data: {
+      password: hashedPassword,
+    },
+  });
+
+  return {
+    message: "Password reset successfully",
+  };
+};
 // ========================================
 // EXPORT AUTH SERVICE
 // ========================================
@@ -282,4 +391,7 @@ export const authService = {
   resendVerificationOtp,
   loginUser,
   refreshToken,
+  forgotPassword,
+  resetPassword
+
 };

@@ -3,6 +3,7 @@ import httpStatus from "http-status";
 import { catchAsync } from "../../utils/catchAsync";
 import { sendResponse } from "../../utils/sendResponse";
 import { technicianService } from "./technician.service";
+import { getPagination } from "../../utils/pagination";
 
 const createTechnicianProfile = catchAsync(
   async (req: Request, res: Response, next: NextFunction) => {
@@ -23,14 +24,23 @@ const createTechnicianProfile = catchAsync(
 
 const getAllTechnicianProfiles = catchAsync(
   async (req: Request, res: Response, next: NextFunction) => {
-    const technicians =
-      await technicianService.getAllTechnicianProfilesFromDB();
+    const { page, limit } = getPagination(req);
+    const { search, location, rating, sortBy, sortOrder } = req.query;
+    const result = await technicianService.getAllTechnicianProfilesFromDB({
+      page,
+      limit,
+      ...(typeof search === "string" && { search }),
+      ...(typeof location === "string" && { location }),
+      ...(rating !== undefined && !Number.isNaN(Number(rating)) && { rating: Number(rating) }),
+      ...(typeof sortBy === "string" && { sortBy: sortBy as "createdAt" | "avgRating" | "hourlyRate" }),
+      ...(typeof sortOrder === "string" && { sortOrder: sortOrder as "asc" | "desc" }),
+    });
 
     sendResponse(res, {
       success: true,
       statusCode: httpStatus.OK,
       message: "Technician profiles fetched successfully",
-      data: { technicians },
+      data: { technicians: result.technicians, pagination: { page: result.page, limit: result.limit, total: result.total, totalPages: result.totalPages } },
     });
   },
 );
@@ -60,6 +70,8 @@ const updateTechnicianProfile = catchAsync(
       await technicianService.updateTechnicianProfileInDB(
         id as string,
         payload,
+        req.user!.id,
+        req.user!.role,
       );
     sendResponse(res, {
       success: true,
@@ -75,7 +87,11 @@ const deleteTechnicianProfile = catchAsync(
     const { id } = req.params;
 
     const deletedTechnician =
-      await technicianService.deleteTechnicianProfileFromDB(id as string);
+      await technicianService.deleteTechnicianProfileFromDB(
+        id as string,
+        req.user!.id,
+        req.user!.role,
+      );
 
     sendResponse(res, {
       success: true,

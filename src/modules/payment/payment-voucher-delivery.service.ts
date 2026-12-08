@@ -7,6 +7,7 @@ interface DeliverPaymentVoucherParams {
 }
 
 const MAX_DELIVERY_ATTEMPTS = 5;
+const STALE_PROCESSING_MS = 10 * 60_000;
 
 // --------------------------------------------------
 // Deliver Payment Voucher
@@ -20,7 +21,13 @@ export const deliverPaymentVoucher = async ({
     include: {
       booking: {
         include: {
-          customer: true,
+          customer: {
+            select: {
+              id: true,
+              name: true,
+              email: true,
+            },
+          },
           service: true,
         },
       },
@@ -75,9 +82,10 @@ export const deliverPaymentVoucher = async ({
   const claimed = await prisma.paymentVoucherDelivery.updateMany({
     where: {
       id: delivery.id,
-      status: {
-        in: ["PENDING", "FAILED"],
-      },
+      OR: [
+        { status: { in: ["PENDING", "FAILED"] } },
+        { status: "PROCESSING", updatedAt: { lt: new Date(Date.now() - STALE_PROCESSING_MS) } },
+      ],
       attempts: {
         lt: MAX_DELIVERY_ATTEMPTS,
       },
@@ -174,9 +182,13 @@ export const deliverPaymentVoucher = async ({
 // --------------------------------------------------
 
 export const retryFailedPaymentVouchers = async () => {
+  const staleBefore = new Date(Date.now() - STALE_PROCESSING_MS);
   const failedDeliveries = await prisma.paymentVoucherDelivery.findMany({
     where: {
-      status: "FAILED",
+      OR: [
+        { status: { in: ["PENDING", "FAILED"] } },
+        { status: "PROCESSING", updatedAt: { lt: staleBefore } },
+      ],
       attempts: {
         lt: MAX_DELIVERY_ATTEMPTS,
       },

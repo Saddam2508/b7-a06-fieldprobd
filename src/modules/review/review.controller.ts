@@ -3,6 +3,7 @@ import httpStatus from "http-status";
 import { catchAsync } from "../../utils/catchAsync";
 import { sendResponse } from "../../utils/sendResponse";
 import { reviewService } from "./review.service";
+import { getPagination } from "../../utils/pagination";
 
 const createReview = catchAsync(
   async (req: Request, res: Response, next: NextFunction) => {
@@ -24,15 +25,18 @@ const getAllReviews = catchAsync(
   async (req: Request, res: Response, next: NextFunction) => {
     const { technicianId } = req.query;
 
-    const reviews = await reviewService.getAllReviewsFromDB(
+    const { page, limit } = getPagination(req);
+    const result = await reviewService.getAllReviewsFromDB(
       technicianId as string | undefined,
+      page,
+      limit,
     );
 
     sendResponse(res, {
       success: true,
       statusCode: httpStatus.OK,
       message: "Reviews fetched successfully",
-      data: { reviews },
+      data: { reviews: result.reviews, pagination: { page: result.page, limit: result.limit, total: result.total, totalPages: result.totalPages } },
     });
   },
 );

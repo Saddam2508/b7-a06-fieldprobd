@@ -4,6 +4,7 @@ import config from "../../config";
 import { prisma } from "../../lib/prisma";
 import { stripe } from "../../lib/stripe";
 import { deliverPaymentVoucher } from "./payment-voucher-delivery.service";
+import { writeAuditLog } from "../admin/auditLog.service";
 
 // --------------------------------------------------
 // Helper: Prisma unique error
@@ -147,7 +148,7 @@ const recoverVoucherDelivery = async (
 
 const handleWebhook = async (payload: Buffer, signature: string) => {
   if (!signature) {
-    throw new Error("Stripe signature is required");
+    throw Object.assign(new Error("Invalid Stripe webhook signature"), { statusCode: 400 });
   }
 
   if (!Buffer.isBuffer(payload)) {
@@ -163,13 +164,8 @@ const handleWebhook = async (payload: Buffer, signature: string) => {
       config.stripe_webhook_secret,
     );
   } catch (error) {
-    const message =
-      error instanceof Error
-        ? error.message
-        : "Invalid Stripe webhook signature";
-
-    console.error("WEBHOOK_SIGNATURE_ERROR:", message);
-    throw new Error(`Webhook Error: ${message}`);
+    console.warn("WEBHOOK_SIGNATURE_REJECTED");
+    throw Object.assign(new Error("Invalid Stripe webhook signature"), { statusCode: 400 });
   }
 
   console.log("STRIPE_WEBHOOK_RECEIVED:", {
@@ -261,6 +257,12 @@ const handleWebhook = async (payload: Buffer, signature: string) => {
               paidAt: new Date(),
             },
           });
+          await writeAuditLog(tx, {
+            action: "STATUS_CHANGE",
+            entity: "Payment",
+            targetId: payment.id,
+            metadata: { from: PaymentStatus.PENDING, to: PaymentStatus.PAID, bookingId },
+          });
 
           paymentIdForDelivery = payment.id;
           successfulSession = session;
@@ -302,6 +304,15 @@ const handleWebhook = async (payload: Buffer, signature: string) => {
               status: PaymentStatus.FAILED,
             },
           });
+
+          if (result.count > 0) {
+            await writeAuditLog(tx, {
+              action: "STATUS_CHANGE",
+              entity: "Payment",
+              targetId: paymentId,
+              metadata: { to: PaymentStatus.FAILED, bookingId },
+            });
+          }
 
           console.log("PAYMENT_MARKED_AS_FAILED:", {
             paymentId,
@@ -374,7 +385,7 @@ const handleWebhook = async (payload: Buffer, signature: string) => {
 // 2. Get All Payments (Role Based)
 // --------------------------------------------------
 
-const getAllPaymentsFromDB = async (userId: string, role: Role) => {
+const getAllPaymentsFromDB = async (userId: string, role: Role, page = 1, limit = 20) => {
   const where =
     role === Role.ADMIN
       ? {}
@@ -399,8 +410,12 @@ const getAllPaymentsFromDB = async (userId: string, role: Role) => {
             ],
           };
 
-  return prisma.payment.findMany({
+  const [payments, total] = await Promise.all([prisma.payment.findMany({
     where,
+    skip: (page - 1) * limit,
+    take: limit,
+    orderBy: { createdAt: "desc" },
+    omit: { stripeCustomerId: true, stripeSessionId: true, stripeSubscriptionId: true },
     include: {
       booking: {
         include: {
@@ -409,10 +424,8 @@ const getAllPaymentsFromDB = async (userId: string, role: Role) => {
         },
       },
     },
-    orderBy: {
-      createdAt: "desc",
-    },
-  });
+  }), prisma.payment.count({ where })]);
+  return { payments, page, limit, total, totalPages: Math.ceil(total / limit) };
 };
 
 // --------------------------------------------------
@@ -452,6 +465,11 @@ const getSinglePaymentFromDB = async (
 
   const payment = await prisma.payment.findFirst({
     where,
+    omit: {
+      stripeCustomerId: true,
+      stripeSessionId: true,
+      stripeSubscriptionId: true,
+    },
     include: {
       booking: {
         include: {
@@ -501,6 +519,11 @@ const getPaymentByBookingFromDB = async (
 
   const payment = await prisma.payment.findFirst({
     where,
+    omit: {
+      stripeCustomerId: true,
+      stripeSessionId: true,
+      stripeSubscriptionId: true,
+    },
     include: {
       booking: {
         include: {
@@ -530,7 +553,13 @@ const createBookingCheckoutSession = async (
   const booking = await prisma.booking.findUnique({
     where: { id: bookingId },
     include: {
-      customer: true,
+      customer: {
+        select: {
+          id: true,
+          name: true,
+          email: true,
+        },
+      },
       service: true,
       payment: true,
     },
@@ -706,7 +735,6 @@ const createBookingCheckoutSession = async (
 
     return {
       paymentUrl: session.url,
-      sessionId: session.id,
     };
   } catch (error) {
     console.error("CHECKOUT_SESSION_ERROR:", error);

@@ -3,13 +3,14 @@ import httpStatus from "http-status";
 import { catchAsync } from "../../utils/catchAsync";
 import { sendResponse } from "../../utils/sendResponse";
 import { serviceCategoryService } from "./serviceCategory.service";
+import { getPagination } from "../../utils/pagination";
 
 const createServiceCategory = catchAsync(
   async (req: Request, res: Response, next: NextFunction) => {
     const payload = req.body;
 
     const serviceCategory =
-      await serviceCategoryService.createServiceCategoryIntoDB(payload);
+      await serviceCategoryService.createServiceCategoryIntoDB(payload, req.user!.id);
 
     sendResponse(res, {
       success: true,
@@ -22,14 +23,14 @@ const createServiceCategory = catchAsync(
 
 const getAllServiceCategories = catchAsync(
   async (req: Request, res: Response, next: NextFunction) => {
-    const serviceCategories =
-      await serviceCategoryService.getAllServiceCategoriesFromDB();
+    const { page, limit } = getPagination(req);
+    const result = await serviceCategoryService.getAllServiceCategoriesFromDB(page, limit);
 
     sendResponse(res, {
       success: true,
       statusCode: httpStatus.OK,
       message: "Service categories fetched successfully",
-      data: { serviceCategories },
+      data: { serviceCategories: result.serviceCategories, pagination: { page: result.page, limit: result.limit, total: result.total, totalPages: result.totalPages } },
     });
   },
 );
@@ -59,6 +60,7 @@ const updateServiceCategory = catchAsync(
       await serviceCategoryService.updateServiceCategoryInDB(
         id as string,
         payload,
+        req.user!.id,
       );
 
     sendResponse(res, {
@@ -75,7 +77,7 @@ const deleteServiceCategory = catchAsync(
     const { id } = req.params;
 
     const deletedServiceCategory =
-      await serviceCategoryService.deleteServiceCategoryFromDB(id as string);
+      await serviceCategoryService.deleteServiceCategoryFromDB(id as string, req.user!.id);
 
     sendResponse(res, {
       success: true,

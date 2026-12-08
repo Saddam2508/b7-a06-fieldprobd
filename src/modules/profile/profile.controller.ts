@@ -3,6 +3,7 @@ import httpStatus from "http-status";
 import { catchAsync } from "../../utils/catchAsync";
 import { sendResponse } from "../../utils/sendResponse";
 import { profileService } from "./profile.service";
+import { getPagination } from "../../utils/pagination";
 
 const createProfile = catchAsync(
   async (req: Request, res: Response, next: NextFunction) => {
@@ -22,13 +23,14 @@ const createProfile = catchAsync(
 
 const getAllProfiles = catchAsync(
   async (req: Request, res: Response, next: NextFunction) => {
-    const profiles = await profileService.getAllProfilesFromDB();
+    const { page, limit } = getPagination(req);
+    const result = await profileService.getAllProfilesFromDB(page, limit);
 
     sendResponse(res, {
       success: true,
       statusCode: httpStatus.OK,
       message: "Profiles fetched successfully",
-      data: { profiles },
+      data: { profiles: result.profiles, pagination: { page: result.page, limit: result.limit, total: result.total, totalPages: result.totalPages } },
     });
   },
 );
@@ -37,7 +39,11 @@ const getSingleProfile = catchAsync(
   async (req: Request, res: Response, next: NextFunction) => {
     const { id } = req.params;
 
-    const profile = await profileService.getSingleProfileFromDB(id as string);
+    const profile = await profileService.getSingleProfileFromDB(
+      id as string,
+      req.user!.id,
+      req.user!.role,
+    );
 
     sendResponse(res, {
       success: true,
@@ -56,6 +62,8 @@ const updateProfile = catchAsync(
     const updatedProfile = await profileService.updateProfileInDB(
       id as string,
       payload,
+      req.user!.id,
+      req.user!.role,
     );
 
     sendResponse(res, {
@@ -73,6 +81,8 @@ const deleteProfile = catchAsync(
 
     const deletedProfile = await profileService.deleteProfileFromDB(
       id as string,
+      req.user!.id,
+      req.user!.role,
     );
 
     sendResponse(res, {

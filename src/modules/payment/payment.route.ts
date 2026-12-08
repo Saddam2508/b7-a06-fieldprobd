@@ -3,6 +3,9 @@ import { Router } from "express";
 import { auth } from "../../middlewares/auth";
 import { Role } from "../../../generated/prisma/enums";
 import { paymentController } from "./payment.controller";
+import { validateRequest } from "../../middlewares/validateRequest";
+import { idParamsSchema, paginationQuerySchema, paymentSessionQuerySchema } from "../../validation/schemas";
+import { z } from "zod";
 
 const router = Router();
 
@@ -13,6 +16,7 @@ router.post("/webhook", paymentController.handleWebhook);
 router.post(
   "/checkout/:bookingId",
   auth(Role.CUSTOMER),
+  validateRequest({ params: z.object({ bookingId: z.string().min(1) }) }),
   paymentController.createBookingCheckoutSession,
 );
 
@@ -20,6 +24,7 @@ router.post(
 router.get(
   "/verify-session",
   auth(Role.CUSTOMER),
+  validateRequest({ query: paymentSessionQuerySchema }),
   paymentController.verifyBookingCheckoutSession,
 );
 
@@ -27,6 +32,7 @@ router.get(
 router.get(
   "/",
   auth(Role.CUSTOMER, Role.TECHNICIAN, Role.ADMIN),
+  validateRequest({ query: paginationQuerySchema }),
   paymentController.getAllPayments,
 );
 
@@ -34,6 +40,7 @@ router.get(
 router.get(
   "/booking/:bookingId",
   auth(Role.CUSTOMER, Role.TECHNICIAN, Role.ADMIN),
+  validateRequest({ params: z.object({ bookingId: z.string().min(1) }) }),
   paymentController.getPaymentByBooking,
 );
 
@@ -41,6 +48,7 @@ router.get(
 router.get(
   "/:id",
   auth(Role.CUSTOMER, Role.TECHNICIAN, Role.ADMIN),
+  validateRequest({ params: idParamsSchema }),
   paymentController.getSinglePayment,
 );
 

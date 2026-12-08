@@ -5,6 +5,7 @@ import { sendResponse } from "../../utils/sendResponse";
 import { technicianService } from "../technician/technician.service";
 import { availabilityService } from "../availability/availability.service";
 import { bookingService } from "../booking/booking.service";
+import { getPagination } from "../../utils/pagination";
 
 const updateMyTechnicianProfile = catchAsync(
   async (req: Request, res: Response, next: NextFunction) => {
@@ -38,6 +39,8 @@ const updateMyAvailability = catchAsync(
       await availabilityService.replaceAvailabilityForTechnicianInDB(
         technicianProfile.id,
         availability,
+        req.user!.id,
+        req.user!.role,
       );
 
     sendResponse(res, {
@@ -52,15 +55,15 @@ const updateMyAvailability = catchAsync(
 const getMyBookings = catchAsync(
   async (req: Request, res: Response, next: NextFunction) => {
     const userId = req.user?.id as string;
+    const { page, limit } = getPagination(req);
 
-    const bookings =
-      await bookingService.getBookingsForTechnicianUserFromDB(userId);
+    const result = await bookingService.getBookingsForTechnicianUserFromDB(userId, page, limit);
 
     sendResponse(res, {
       success: true,
       statusCode: httpStatus.OK,
       message: "Bookings fetched successfully",
-      data: { bookings },
+      data: { bookings: result.bookings, pagination: { page: result.page, limit: result.limit, total: result.total, totalPages: result.totalPages } },
     });
   },
 );

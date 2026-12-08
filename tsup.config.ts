@@ -3,7 +3,9 @@ import { defineConfig } from "tsup";
 export default defineConfig({
   entry: ["src/server.ts"],
 
-  format: ["esm", "cjs"], // Keep this as ESM
+  // The server entry is ESM (package.json has type=module). Generated Prisma
+  // client code relies on import.meta, so producing a CJS bundle is invalid.
+  format: ["esm"],
 
   target: "esnext",
 

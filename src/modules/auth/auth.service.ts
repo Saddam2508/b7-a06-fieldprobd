@@ -1,6 +1,8 @@
 
 import bcrypt from "bcryptjs";
+import { createHash, randomUUID } from "node:crypto";
 import { JwtPayload, SignOptions } from "jsonwebtoken";
+import jwt from "jsonwebtoken";
 import config from "../../config";
 import { prisma } from "../../lib/prisma";
 import { jwtUtils } from "../../utils/jwt";
@@ -13,6 +15,18 @@ import {
   IForgotPassword,
   IResetPassword,
 } from "./auth.interface";
+
+const hashRefreshToken = (token: string) =>
+  createHash("sha256").update(token).digest("hex");
+
+const getTokenExpiry = (token: string) => {
+  const decoded = jwt.decode(token) as JwtPayload | null;
+  if (!decoded?.exp) throw new Error("Could not determine refresh token expiry");
+  return new Date(decoded.exp * 1000);
+};
+
+const authError = (message = "Invalid or expired refresh token", statusCode = 401) =>
+  Object.assign(new Error(message), { statusCode });
 
 // ========================================
 // 1. REGISTER USER
@@ -175,11 +189,15 @@ const loginUser = async (payload: ILoginUser) => {
 
   const normalizedEmail = email.trim().toLowerCase();
 
-  const user = await prisma.user.findUniqueOrThrow({
+  const user = await prisma.user.findUnique({
     where: {
       email: normalizedEmail,
     },
   });
+
+  if (!user) {
+    throw Object.assign(new Error("Invalid email or password"), { statusCode: 401 });
+  }
 
   if (user.activeStatus === "BAN") {
     throw new Error(
@@ -193,7 +211,7 @@ const loginUser = async (payload: ILoginUser) => {
   );
 
   if (!isPasswordMatched) {
-    throw new Error("Password is incorrect");
+    throw Object.assign(new Error("Invalid email or password"), { statusCode: 401 });
   }
 
   // Prevent unverified users from logging in
@@ -203,23 +221,37 @@ const loginUser = async (payload: ILoginUser) => {
     );
   }
 
-  const jwtPayload = {
+  const sessionId = randomUUID();
+  const refreshJwtPayload = {
     id: user.id,
     name: user.name,
     email: user.email,
     role: user.role,
+    sid: sessionId,
+    jti: randomUUID(),
   };
+
+  const refreshToken = jwtUtils.createToken(
+    refreshJwtPayload,
+    config.jwt_refresh_secret,
+    config.jwt_refresh_expires_in as SignOptions,
+  );
+
+  await prisma.authSession.create({
+    data: {
+      id: sessionId,
+      userId: user.id,
+      refreshTokenHash: hashRefreshToken(refreshToken),
+      expiresAt: getTokenExpiry(refreshToken),
+    },
+  });
+
+  const jwtPayload = { ...refreshJwtPayload };
 
   const accessToken = jwtUtils.createToken(
     jwtPayload,
     config.jwt_access_secret,
     config.jwt_access_expires_in as SignOptions,
-  );
-
-  const refreshToken = jwtUtils.createToken(
-    jwtPayload,
-    config.jwt_refresh_secret,
-    config.jwt_refresh_expires_in as SignOptions,
   );
 
   return {
@@ -233,45 +265,110 @@ const loginUser = async (payload: ILoginUser) => {
 // ========================================
 
 const refreshToken = async (refreshToken: string) => {
+  if (typeof refreshToken !== "string" || !refreshToken) {
+    throw Object.assign(new Error("Invalid or expired refresh token"), { statusCode: 401 });
+  }
+
   const verifiedRefreshToken = jwtUtils.verifyToken(
     refreshToken,
     config.jwt_refresh_secret,
   );
 
   if (!verifiedRefreshToken.success) {
-    throw new Error(verifiedRefreshToken.error);
+    throw Object.assign(new Error("Invalid or expired refresh token"), { statusCode: 401 });
   }
 
-  const { id } = verifiedRefreshToken.data as JwtPayload;
+  const claims = verifiedRefreshToken.data as JwtPayload & { sid?: unknown; jti?: unknown };
+  const id = claims.id;
+  const sessionId = claims.sid;
+  if (typeof id !== "string" || typeof sessionId !== "string" || typeof claims.jti !== "string") {
+    throw authError();
+  }
 
-  const user = await prisma.user.findUniqueOrThrow({
-    where: {
-      id,
-    },
+  const outcome = await prisma.$transaction(async (tx) => {
+    // Serialize refreshes for one session so concurrent reuse is detected consistently.
+    await tx.$queryRaw`SELECT "id" FROM "auth_sessions" WHERE "id" = ${sessionId} FOR UPDATE`;
+    const session = await tx.authSession.findUnique({ where: { id: sessionId } });
+    if (!session || session.userId !== id) return { error: "invalid" as const };
+    if (session.revokedAt) return { error: "revoked" as const };
+
+    const now = new Date();
+    if (session.expiresAt <= now) {
+      await tx.authSession.update({ where: { id: sessionId }, data: { revokedAt: now } });
+      return { error: "expired" as const };
+    }
+
+    if (session.refreshTokenHash !== hashRefreshToken(refreshToken)) {
+      // A valid signed token from this session was replayed after rotation.
+      await tx.authSession.update({ where: { id: sessionId }, data: { revokedAt: now } });
+      return { error: "reuse" as const };
+    }
+
+    const user = await tx.user.findUnique({ where: { id } });
+    if (!user) {
+      await tx.authSession.update({ where: { id: sessionId }, data: { revokedAt: now } });
+      return { error: "invalid" as const };
+    }
+    if (user.activeStatus === "BAN" || !user.isEmailVerified) {
+      await tx.authSession.update({ where: { id: sessionId }, data: { revokedAt: now } });
+      return { error: user.activeStatus === "BAN" ? "blocked" as const : "unverified" as const };
+    }
+
+    const nextRefreshToken = jwtUtils.createToken({
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      role: user.role,
+      sid: sessionId,
+      jti: randomUUID(),
+    }, config.jwt_refresh_secret, config.jwt_refresh_expires_in as SignOptions);
+    const accessToken = jwtUtils.createToken({
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      role: user.role,
+      sid: sessionId,
+    }, config.jwt_access_secret, config.jwt_access_expires_in as SignOptions);
+
+    await tx.authSession.update({
+      where: { id: sessionId },
+      data: {
+        refreshTokenHash: hashRefreshToken(nextRefreshToken),
+        expiresAt: getTokenExpiry(nextRefreshToken),
+        lastUsedAt: now,
+      },
+    });
+
+    return { accessToken, refreshToken: nextRefreshToken };
   });
 
-  if (user.activeStatus === "BAN") {
-    throw new Error("User is blocked!");
+  if ("error" in outcome) {
+    if (outcome.error === "blocked") throw authError("User is blocked", 403);
+    if (outcome.error === "unverified") throw authError("Please verify your email first", 403);
+    throw authError();
   }
 
-  if (!user.isEmailVerified) {
-    throw new Error("Please verify your email first.");
-  }
+  return outcome;
+};
 
-  const jwtPayload = {
-    id,
-    name: user.name,
-    email: user.email,
-    role: user.role,
-  };
+const revokeSession = async (userId: string, sessionId?: string) => {
+  if (!sessionId) return;
+  await prisma.authSession.updateMany({
+    where: { id: sessionId, userId, revokedAt: null },
+    data: { revokedAt: new Date() },
+  });
+};
 
-  const accessToken = jwtUtils.createToken(
-    jwtPayload,
-    config.jwt_access_secret,
-    config.jwt_access_expires_in as SignOptions,
-  );
-
-  return { accessToken };
+const cleanupExpiredSessions = async (now = new Date()) => {
+  const retentionCutoff = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+  return prisma.authSession.deleteMany({
+    where: {
+      OR: [
+        { expiresAt: { lt: retentionCutoff } },
+        { revokedAt: { lt: retentionCutoff } },
+      ],
+    },
+  });
 };
 
 
@@ -368,13 +465,15 @@ const resetPassword = async (payload: IResetPassword) => {
   );
 
   // Update password
-  await prisma.user.update({
-    where: {
-      id: user.id,
-    },
-    data: {
-      password: hashedPassword,
-    },
+  await prisma.$transaction(async (tx) => {
+    await tx.user.update({
+      where: { id: user.id },
+      data: { password: hashedPassword },
+    });
+    await tx.authSession.updateMany({
+      where: { userId: user.id, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
   });
 
   return {
@@ -391,6 +490,8 @@ export const authService = {
   resendVerificationOtp,
   loginUser,
   refreshToken,
+  revokeSession,
+  cleanupExpiredSessions,
   forgotPassword,
   resetPassword
 

@@ -1,0 +1,873 @@
+openapi: 3.1.0
+info:
+  title: FieldProBD Backend API
+  version: 1.0.0
+  description: >-
+    Versioned API reference. The `/api` prefix remains available for older clients;
+    new clients should use `/api/v1`.
+servers:
+  - url: /api/v1
+    description: Current API
+  - url: /api
+    description: Legacy compatibility prefix
+tags:
+  - name: Authentication
+  - name: Services
+  - name: Technicians
+  - name: Availability
+  - name: Bookings
+  - name: Payments
+  - name: Reviews
+  - name: Admin
+  - name: Technician Panel
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    accessTokenCookie:
+      type: apiKey
+      in: cookie
+      name: accessToken
+    refreshTokenCookie:
+      type: apiKey
+      in: cookie
+      name: refreshToken
+  schemas:
+    SuccessResponse:
+      type: object
+      required: [success, statusCode, message, data]
+      properties:
+        success: { type: boolean, const: true }
+        statusCode: { type: integer, example: 200 }
+        message: { type: string }
+        data: {}
+    ErrorResponse:
+      type: object
+      required: [success, statusCode, name, message]
+      properties:
+        success: { type: boolean, const: false }
+        statusCode: { type: integer, example: 400 }
+        name: { type: string }
+        message: { type: string }
+        details: { type: array, items: { type: object } }
+    Pagination:
+      type: object
+      required: [page, limit, total, totalPages]
+      properties:
+        page: { type: integer, minimum: 1 }
+        limit: { type: integer, minimum: 1, maximum: 100 }
+        total: { type: integer, minimum: 0 }
+        totalPages: { type: integer, minimum: 0 }
+    Service:
+      type: object
+      required: [id, technicianId, categoryId, title, price, duration]
+      properties:
+        id: { type: string }
+        technicianId: { type: string }
+        categoryId: { type: string }
+        title: { type: string, maxLength: 255 }
+        description: { type: [string, 'null'] }
+        price: { type: number, exclusiveMinimum: 0 }
+        duration:
+          type: [integer, 'null']
+          minimum: 1
+          maximum: 1440
+          description: Minutes. Legacy rows may remain null until their actual duration is manually backfilled.
+    Booking:
+      type: object
+      properties:
+        id: { type: string }
+        technicianId: { type: string }
+        serviceId: { type: string }
+        scheduledAt: { type: string, format: date-time, description: ISO 8601 timestamp with timezone; stored and evaluated in UTC }
+        endAt: { type: [string, 'null'], format: date-time, description: Calculated from service duration in minutes }
+        status: { type: string, enum: [PENDING, ACCEPTED, DECLINED, IN_PROGRESS, COMPLETED, CANCELLED] }
+    ServiceInput:
+      type: object
+      required: [categoryId, title, price, duration]
+      properties:
+        categoryId: { type: string }
+        title: { type: string, minLength: 1, maxLength: 255 }
+        description: { type: [string, 'null'], maxLength: 5000 }
+        price: { type: number, exclusiveMinimum: 0 }
+        duration: { type: integer, minimum: 1, maximum: 1440, description: Minutes }
+    ServicePatchInput:
+      type: object
+      minProperties: 1
+      properties:
+        categoryId: { type: string }
+        title: { type: string, minLength: 1, maxLength: 255 }
+        description: { type: [string, 'null'], maxLength: 5000 }
+        price: { type: number, exclusiveMinimum: 0 }
+        duration: { type: integer, minimum: 1, maximum: 1440, description: Minutes }
+    AvailabilityInput:
+      type: object
+      required: [dayOfWeek, startTime, endTime]
+      properties:
+        dayOfWeek: { type: integer, minimum: 0, maximum: 6, description: 0 is Sunday in UTC }
+        startTime: { type: string, pattern: '^(?:[01]\\d|2[0-3]):[0-5]\\d$' }
+        endTime: { type: string, pattern: '^(?:[01]\\d|2[0-3]):[0-5]\\d$' }
+    ReviewInput:
+      type: object
+      required: [bookingId, technicianId, rating]
+      properties:
+        bookingId: { type: string }
+        technicianId: { type: string }
+        rating: { type: integer, minimum: 1, maximum: 5 }
+        comment: { type: string, maxLength: 5000 }
+    CategoryInput:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 255 }
+        description: { type: [string, 'null'], maxLength: 5000 }
+    ProfileInput:
+      type: object
+      minProperties: 1
+      properties:
+        profilePhoto: { type: [string, 'null'], format: uri }
+        bio: { type: [string, 'null'], maxLength: 5000 }
+    BookingInput:
+      type: object
+      required: [technicianId, serviceId, date]
+      properties:
+        technicianId: { type: string }
+        serviceId: { type: string }
+        date: { type: string, format: date-time, description: ISO 8601 timestamp with an explicit timezone }
+    Error:
+      $ref: '#/components/schemas/ErrorResponse'
+  parameters:
+    page:
+      name: page
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 1000000, default: 1 }
+    limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+    id:
+      name: id
+      in: path
+      required: true
+      schema: { type: string }
+  responses:
+    BadRequest:
+      description: Invalid request input
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    Unauthorized:
+      description: Authentication is required or invalid
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    Forbidden:
+      description: The authenticated role or user cannot perform this action
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    Conflict:
+      description: Duplicate or unavailable resource, including booking overlap
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    ServerError:
+      description: Internal server error. Production responses omit stack traces and database details.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+security:
+  - bearerAuth: []
+  - accessTokenCookie: []
+paths:
+  /auth/register:
+    post:
+      tags: [Authentication]
+      security: []
+      summary: Register a customer or technician
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, email, password]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 120 }
+                email: { type: string, format: email }
+                password: { type: string, minLength: 8, maxLength: 128 }
+                role: { type: string, enum: [CUSTOMER, TECHNICIAN] }
+      responses:
+        '201': { description: Registration created; verification is sent by email }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '429': { description: Rate limit reached }
+  /auth/login:
+    post:
+      tags: [Authentication]
+      security: []
+      summary: Login; JWTs are set only in HttpOnly cookies
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string }
+      responses:
+        '200': { description: Authenticated; creates a server-side session and sets accessToken and refreshToken cookies }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { description: Rate limit reached }
+  /auth/logout:
+    post:
+      tags: [Authentication]
+      summary: Log out the authenticated user and clear both authentication cookies
+      responses:
+        '200': { description: Current server-side session revoked; accessToken and refreshToken cookies are expired }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /auth/refresh-token:
+    post:
+      tags: [Authentication]
+      security:
+        - refreshTokenCookie: []
+      summary: Rotate the refresh token and issue a new access token using the refreshToken cookie
+      responses:
+        '200': { description: Both accessToken and rotated refreshToken cookies are set }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /auth/verify-email:
+    post:
+      tags: [Authentication]
+      security: []
+      summary: Verify email using its OTP
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, otp]
+              properties:
+                email: { type: string, format: email }
+                otp: { type: string, pattern: '^\\d{6}$' }
+      responses:
+        '200': { description: Email verified }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '429': { description: Rate limit reached }
+  /auth/resend-verification-otp:
+    post:
+      tags: [Authentication]
+      security: []
+      summary: Request another email verification OTP
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: { type: string, format: email }
+      responses:
+        '200': { description: Request processed }
+        '429': { description: Rate limit reached }
+  /auth/forgot-password:
+    post:
+      tags: [Authentication]
+      security: []
+      summary: Request a password reset OTP
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: { type: string, format: email }
+      responses:
+        '200': { description: Response does not reveal whether an account exists }
+        '429': { description: Rate limit reached }
+  /auth/reset-password:
+    post:
+      tags: [Authentication]
+      security: []
+      summary: Reset password using OTP
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, otp, newPassword, confirmPassword]
+              properties:
+                email: { type: string, format: email }
+                otp: { type: string, pattern: '^\\d{6}$' }
+                newPassword: { type: string, minLength: 8, maxLength: 128 }
+                confirmPassword: { type: string, minLength: 8, maxLength: 128 }
+      responses:
+        '200': { description: Password reset }
+        '400': { $ref: '#/components/responses/BadRequest' }
+  /auth/me:
+    get:
+      tags: [Authentication]
+      summary: Get the current user's profile
+      responses:
+        '200': { description: User profile returned without password hash }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /auth/my-profile:
+    put:
+      tags: [Authentication]
+      summary: Update the current user's profile
+      responses:
+        '200': { description: Updated profile returned }
+        '400': { $ref: '#/components/responses/BadRequest' }
+  /services:
+    get:
+      tags: [Services]
+      security: []
+      summary: Search and list active services
+      parameters:
+        - { name: type, in: query, schema: { type: string } }
+        - { name: location, in: query, schema: { type: string } }
+        - { name: rating, in: query, schema: { type: number, minimum: 0, maximum: 5 } }
+        - { name: search, in: query, schema: { type: string } }
+        - { name: sortBy, in: query, schema: { type: string, enum: [createdAt, price, rating] } }
+        - { name: sortOrder, in: query, schema: { type: string, enum: [asc, desc] } }
+        - { $ref: '#/components/parameters/page' }
+        - { $ref: '#/components/parameters/limit' }
+      responses:
+        '200': { description: Services and pagination metadata returned }
+    post:
+      tags: [Services]
+      x-required-roles: [TECHNICIAN]
+      summary: Create a service; duration is in minutes
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ServiceInput' }
+      responses:
+        '201': { description: Service created }
+        '400': { $ref: '#/components/responses/BadRequest' }
+  /services/my-services:
+    get:
+      tags: [Services]
+      x-required-roles: [TECHNICIAN]
+      summary: List the current technician's active services
+      parameters:
+        - { $ref: '#/components/parameters/page' }
+        - { $ref: '#/components/parameters/limit' }
+      responses:
+        '200': { description: Services and pagination metadata returned }
+  /services/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/id' }
+    get:
+      tags: [Services]
+      security: []
+      summary: Get one active service
+      responses:
+        '200': { description: Service returned }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Services]
+      x-required-roles: [TECHNICIAN owner, ADMIN]
+      summary: Update a service
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ServicePatchInput' }
+      responses:
+        '200': { description: Service updated }
+        '409': { $ref: '#/components/responses/Conflict' }
+    delete:
+      tags: [Services]
+      x-required-roles: [TECHNICIAN owner, ADMIN]
+      summary: Soft-delete a service
+      responses:
+        '200': { description: Service soft-deleted }
+  /technicians:
+    post:
+      tags: [Technicians]
+      x-required-roles: [TECHNICIAN]
+      summary: Create a technician profile
+      responses:
+        '201': { description: Technician profile created }
+        '409': { $ref: '#/components/responses/Conflict' }
+    get:
+      tags: [Technicians]
+      security: []
+      summary: Search and list technician profiles
+      parameters:
+        - { name: search, in: query, schema: { type: string } }
+        - { name: location, in: query, schema: { type: string } }
+        - { name: rating, in: query, schema: { type: number, minimum: 0, maximum: 5 } }
+        - { name: sortBy, in: query, schema: { type: string, enum: [createdAt, avgRating, hourlyRate] } }
+        - { $ref: '#/components/parameters/page' }
+        - { $ref: '#/components/parameters/limit' }
+      responses:
+        '200': { description: Technician profiles and pagination metadata returned }
+  /technicians/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/id' }
+    get:
+      tags: [Technicians]
+      security: []
+      summary: Get a technician profile
+      responses:
+        '200': { description: Technician profile returned }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Technicians]
+      x-required-roles: [TECHNICIAN owner, ADMIN]
+      summary: Update a technician profile
+      responses:
+        '200': { description: Technician profile updated }
+    delete:
+      tags: [Technicians]
+      x-required-roles: [TECHNICIAN owner, ADMIN]
+      summary: Delete a technician profile
+      responses:
+        '200': { description: Technician profile deleted }
+  /technicians/dashboard/stats:
+    get:
+      tags: [Technicians]
+      x-required-roles: [TECHNICIAN]
+      summary: Get dashboard statistics for the current technician
+      responses:
+        '200': { description: Technician statistics returned }
+  /profiles:
+    get:
+      tags: [Admin]
+      x-required-roles: [ADMIN]
+      summary: List profiles
+      parameters:
+        - { $ref: '#/components/parameters/page' }
+        - { $ref: '#/components/parameters/limit' }
+      responses:
+        '200': { description: Profiles and pagination metadata returned }
+    post:
+      tags: [Authentication]
+      summary: Create the current user's profile
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProfileInput' }
+      responses:
+        '201': { description: Profile created }
+  /profiles/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/id' }
+    get:
+      tags: [Authentication]
+      summary: Get an owned profile or an Admin profile
+      responses:
+        '200': { description: Profile returned }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Authentication]
+      summary: Update an owned profile or an Admin profile
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProfileInput' }
+      responses:
+        '200': { description: Profile updated }
+    delete:
+      tags: [Admin]
+      x-required-roles: [ADMIN]
+      summary: Delete a profile
+      responses:
+        '200': { description: Profile deleted }
+  /categories:
+    get:
+      tags: [Services]
+      security: []
+      summary: List service categories
+      parameters:
+        - { $ref: '#/components/parameters/page' }
+        - { $ref: '#/components/parameters/limit' }
+      responses:
+        '200': { description: Categories and pagination metadata returned }
+    post:
+      tags: [Admin]
+      x-required-roles: [ADMIN]
+      summary: Create a service category
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CategoryInput' }
+      responses:
+        '201': { description: Category created and action audited }
+  /categories/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/id' }
+    get:
+      tags: [Services]
+      security: []
+      summary: Get a category and its active services
+      responses:
+        '200': { description: Category returned }
+    patch:
+      tags: [Admin]
+      x-required-roles: [ADMIN]
+      summary: Update a category
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CategoryInput' }
+      responses:
+        '200': { description: Category updated and action audited }
+    delete:
+      tags: [Admin]
+      x-required-roles: [ADMIN]
+      summary: Delete a category
+      responses:
+        '200': { description: Category deleted and action audited }
+  /technicians/{technicianId}/availability:
+    parameters:
+      - name: technicianId
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      tags: [Availability]
+      security: []
+      summary: List a technician's weekly availability (UTC)
+      responses:
+        '200': { description: Weekly time slots returned }
+    post:
+      tags: [Availability]
+      x-required-roles: [TECHNICIAN owner]
+      summary: Add a weekly availability slot
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AvailabilityInput' }
+      responses:
+        '201': { description: Slot created }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /availability/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/id' }
+    patch:
+      tags: [Availability]
+      x-required-roles: [TECHNICIAN owner, ADMIN]
+      summary: Update a slot without invalidating active bookings
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AvailabilityInput' }
+      responses:
+        '200': { description: Slot updated }
+        '409': { $ref: '#/components/responses/Conflict' }
+    delete:
+      tags: [Availability]
+      x-required-roles: [TECHNICIAN owner, ADMIN]
+      summary: Delete a slot without invalidating active bookings
+      responses:
+        '200': { description: Slot deleted }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /bookings:
+    get:
+      tags: [Bookings]
+      summary: List bookings for the current role
+      parameters:
+        - { $ref: '#/components/parameters/page' }
+        - { $ref: '#/components/parameters/limit' }
+      responses:
+        '200': { description: Bookings include calculated endAt and pagination metadata }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    post:
+      tags: [Bookings]
+      x-required-roles: [CUSTOMER]
+      summary: Create a booking after availability and overlap checks
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BookingInput' }
+      responses:
+        '201': { description: Booking created with calculated endAt }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /bookings/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/id' }
+    get:
+      tags: [Bookings]
+      summary: Get an owned booking or an Admin booking
+      responses:
+        '200': { description: Booking returned with calculated endAt }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Bookings]
+      x-required-roles: [CUSTOMER owner, ADMIN]
+      summary: Reschedule an active booking
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [scheduledAt]
+              properties:
+                scheduledAt: { type: string, format: date-time }
+      responses:
+        '200': { description: Booking rescheduled }
+        '409': { $ref: '#/components/responses/Conflict' }
+    delete:
+      tags: [Bookings]
+      x-required-roles: [CUSTOMER owner, ADMIN]
+      summary: Delete a booking
+      responses:
+        '200': { description: Booking deleted }
+  /bookings/{id}/status:
+    patch:
+      tags: [Bookings]
+      x-required-roles: [TECHNICIAN, ADMIN]
+      summary: Apply an allowed status transition
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [ACCEPTED, DECLINED, IN_PROGRESS, COMPLETED] }
+      responses:
+        '200': { description: Status updated }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /bookings/{id}/cancel:
+    patch:
+      tags: [Bookings]
+      x-required-roles: [CUSTOMER owner]
+      summary: Cancel an eligible booking
+      responses:
+        '200': { description: Booking cancelled }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /payments/webhook:
+    post:
+      tags: [Payments]
+      security: []
+      summary: Stripe webhook with signature verification and event idempotency
+      parameters:
+        - name: stripe-signature
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json: { schema: { type: object } }
+      responses:
+        '200': { description: Event processed or already received }
+        '400': { $ref: '#/components/responses/BadRequest' }
+  /payments/checkout/{bookingId}:
+    post:
+      tags: [Payments]
+      x-required-roles: [CUSTOMER owner]
+      summary: Create a Stripe checkout session for a completed booking
+      parameters:
+        - { name: bookingId, in: path, required: true, schema: { type: string } }
+      responses:
+        '201': { description: Checkout URL returned }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /payments/verify-session:
+    get:
+      tags: [Payments]
+      x-required-roles: [CUSTOMER]
+      summary: Verify a Stripe session belonging to the current customer
+      parameters:
+        - { name: session_id, in: query, required: true, schema: { type: string } }
+      responses:
+        '200': { description: Verification result returned without Stripe IDs }
+  /payments:
+    get:
+      tags: [Payments]
+      summary: List payments visible to the current role
+      parameters:
+        - { $ref: '#/components/parameters/page' }
+        - { $ref: '#/components/parameters/limit' }
+      responses:
+        '200': { description: Payments and pagination metadata returned; internal Stripe identifiers are omitted }
+  /payments/booking/{bookingId}:
+    get:
+      tags: [Payments]
+      summary: Get a payment by booking ID with ownership checks
+      parameters:
+        - { name: bookingId, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: Payment returned }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /payments/{id}:
+    get:
+      tags: [Payments]
+      summary: Get a payment with ownership checks
+      parameters:
+        - { $ref: '#/components/parameters/id' }
+      responses:
+        '200': { description: Payment returned }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /reviews:
+    get:
+      tags: [Reviews]
+      security: []
+      summary: List reviews
+      parameters:
+        - { name: technicianId, in: query, schema: { type: string } }
+        - { $ref: '#/components/parameters/page' }
+        - { $ref: '#/components/parameters/limit' }
+      responses:
+        '200': { description: Reviews and pagination metadata returned }
+    post:
+      tags: [Reviews]
+      x-required-roles: [CUSTOMER]
+      summary: Create a review for the customer's completed booking
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReviewInput' }
+      responses:
+        '201': { description: Review created }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /reviews/{id}:
+    parameters:
+      - { $ref: '#/components/parameters/id' }
+    get:
+      tags: [Reviews]
+      security: []
+      summary: Get one review
+      responses:
+        '200': { description: Review returned }
+    patch:
+      tags: [Reviews]
+      x-required-roles: [CUSTOMER owner, ADMIN]
+      summary: Update a review
+      responses:
+        '200': { description: Review updated }
+    delete:
+      tags: [Reviews]
+      x-required-roles: [CUSTOMER owner, ADMIN]
+      summary: Delete a review
+      responses:
+        '200': { description: Review deleted }
+  /admin/users:
+    get:
+      tags: [Admin]
+      x-required-roles: [ADMIN]
+      summary: Search and list users
+      parameters:
+        - { name: search, in: query, schema: { type: string } }
+        - { name: role, in: query, schema: { type: string, enum: [CUSTOMER, TECHNICIAN, ADMIN] } }
+        - { name: activeStatus, in: query, schema: { type: string, enum: [UNBAN, BAN] } }
+        - { $ref: '#/components/parameters/page' }
+        - { $ref: '#/components/parameters/limit' }
+      responses:
+        '200': { description: Users and pagination metadata returned without password hashes }
+  /admin/users/{id}:
+    patch:
+      tags: [Admin]
+      x-required-roles: [ADMIN]
+      summary: Ban or unban a user
+      parameters:
+        - { $ref: '#/components/parameters/id' }
+      responses:
+        '200': { description: User status updated and action audited }
+  /admin/bookings:
+    get:
+      tags: [Admin]
+      x-required-roles: [ADMIN]
+      summary: Search and list bookings
+      parameters:
+        - { name: status, in: query, schema: { type: string } }
+        - { $ref: '#/components/parameters/page' }
+        - { $ref: '#/components/parameters/limit' }
+      responses:
+        '200': { description: Bookings and pagination metadata returned }
+  /admin/categories:
+    get:
+      tags: [Admin]
+      x-required-roles: [ADMIN]
+      summary: List categories
+      parameters:
+        - { $ref: '#/components/parameters/page' }
+        - { $ref: '#/components/parameters/limit' }
+      responses:
+        '200': { description: Categories and pagination metadata returned }
+    post:
+      tags: [Admin]
+      x-required-roles: [ADMIN]
+      summary: Create a category
+      responses:
+        '201': { description: Category created and action audited }
+  /admin/dashboard/stats:
+    get:
+      tags: [Admin]
+      x-required-roles: [ADMIN]
+      summary: Get aggregate dashboard statistics
+      responses:
+        '200': { description: Aggregate totals and paid revenue returned }
+  /admin/audit-logs:
+    get:
+      tags: [Admin]
+      x-required-roles: [ADMIN]
+      summary: Read immutable audit records
+      parameters:
+        - { $ref: '#/components/parameters/page' }
+        - { $ref: '#/components/parameters/limit' }
+      responses:
+        '200': { description: Audit entries and pagination metadata returned }
+  /technician-panel/profile:
+    put:
+      tags: [Technician Panel]
+      x-required-roles: [TECHNICIAN]
+      summary: Update the current technician profile
+      responses:
+        '200': { description: Profile updated }
+  /technician-panel/availability:
+    put:
+      tags: [Technician Panel]
+      x-required-roles: [TECHNICIAN]
+      summary: Replace weekly availability without invalidating existing bookings
+      responses:
+        '200': { description: Availability replaced }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /technician-panel/bookings:
+    get:
+      tags: [Technician Panel]
+      x-required-roles: [TECHNICIAN]
+      summary: List the technician's bookings
+      parameters:
+        - { $ref: '#/components/parameters/page' }
+        - { $ref: '#/components/parameters/limit' }
+      responses:
+        '200': { description: Bookings and pagination metadata returned }
+  /technician-panel/bookings/{id}:
+    patch:
+      tags: [Technician Panel]
+      x-required-roles: [TECHNICIAN]
+      summary: Apply a permitted booking status transition
+      parameters:
+        - { $ref: '#/components/parameters/id' }
+      responses:
+        '200': { description: Booking status updated }
+        '409': { $ref: '#/components/responses/Conflict' }

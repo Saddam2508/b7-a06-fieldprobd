@@ -1,5 +1,9 @@
 import { prisma } from "../../lib/prisma";
 import { TCreateProfile, TUpdateProfile } from "./profile.interface";
+import { Role } from "../../../generated/prisma/enums";
+
+const createNotFoundError = () =>
+  Object.assign(new Error("Profile not found"), { statusCode: 404 });
 
 const createProfileIntoDB = async (userId: string, payload: TCreateProfile) => {
   const existing = await prisma.profile.findUnique({ where: { userId } });
@@ -18,22 +22,53 @@ const createProfileIntoDB = async (userId: string, payload: TCreateProfile) => {
   return profile;
 };
 
-const getAllProfilesFromDB = async () => {
-  const profiles = await prisma.profile.findMany({
-    include: { user: true },
-  });
-
-  return profiles;
+const getAllProfilesFromDB = async (page = 1, limit = 20) => {
+  const [profiles, total] = await Promise.all([prisma.profile.findMany({
+    skip: (page - 1) * limit,
+    take: limit,
+    orderBy: { createdAt: "desc" },
+    include: {
+      user: {
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          role: true,
+          createdAt: true,
+          updatedAt: true,
+        },
+      },
+    },
+  }), prisma.profile.count()]);
+  return { profiles, page, limit, total, totalPages: Math.ceil(total / limit) };
 };
 
-const getSingleProfileFromDB = async (id: string) => {
+const getSingleProfileFromDB = async (
+  id: string,
+  userId: string,
+  role: Role,
+) => {
   const profile = await prisma.profile.findUnique({
-    where: { id },
-    include: { user: true },
+    where: {
+      id,
+      ...(role !== Role.ADMIN && { userId }),
+    },
+    include: {
+      user: {
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          role: true,
+          createdAt: true,
+          updatedAt: true,
+        },
+      },
+    },
   });
 
   if (!profile) {
-    throw new Error("Profile not found");
+    throw createNotFoundError();
   }
 
   return profile;
@@ -42,7 +77,18 @@ const getSingleProfileFromDB = async (id: string) => {
 const getProfileByUserIdFromDB = async (userId: string) => {
   const profile = await prisma.profile.findUnique({
     where: { userId },
-    include: { user: true },
+    include: {
+      user: {
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          role: true,
+          createdAt: true,
+          updatedAt: true,
+        },
+      },
+    },
   });
 
   if (!profile) {
@@ -52,21 +98,49 @@ const getProfileByUserIdFromDB = async (userId: string) => {
   return profile;
 };
 
-const updateProfileInDB = async (id: string, payload: TUpdateProfile) => {
-  await getSingleProfileFromDB(id);
+const updateProfileInDB = async (
+  id: string,
+  payload: TUpdateProfile,
+  userId: string,
+  role: Role,
+) => {
+  const updatedProfile = await prisma.$transaction(async (tx) => {
+    const where = {
+      id,
+      ...(role !== Role.ADMIN && { userId }),
+    };
+    const result = await tx.profile.updateMany({ where, data: payload });
 
-  const updatedProfile = await prisma.profile.update({
-    where: { id },
-    data: payload,
+    if (result.count === 0) {
+      throw createNotFoundError();
+    }
+
+    return tx.profile.findUniqueOrThrow({
+      where: { id },
+    });
   });
 
   return updatedProfile;
 };
 
-const deleteProfileFromDB = async (id: string) => {
-  await getSingleProfileFromDB(id);
+const deleteProfileFromDB = async (
+  id: string,
+  userId: string,
+  role: Role,
+) => {
+  if (role !== Role.ADMIN) {
+    throw Object.assign(new Error("Forbidden"), { statusCode: 403 });
+  }
 
-  const deletedProfile = await prisma.profile.delete({ where: { id } });
+  const deletedProfile = await prisma.$transaction(async (tx) => {
+    const profile = await tx.profile.findUnique({ where: { id } });
+
+    if (!profile) {
+      throw createNotFoundError();
+    }
+
+    return tx.profile.delete({ where: { id: profile.id } });
+  });
 
   return deletedProfile;
 };

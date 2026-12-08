@@ -1,9 +1,9 @@
 export type TCreateProfile = {
-  profilePhoto?: string;
-  bio?: string;
+  profilePhoto?: string | null;
+  bio?: string | null;
 };
 
 export type TUpdateProfile = {
-  profilePhoto?: string;
-  bio?: string;
+  profilePhoto?: string | null;
+  bio?: string | null;
 };

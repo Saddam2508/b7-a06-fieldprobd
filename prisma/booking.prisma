@@ -22,5 +22,6 @@ model Booking {
   @@index([customerId])
   @@index([technicianId])
   @@index([serviceId])
+  @@index([technicianId, scheduledAt, status])
   @@map("bookings")
 }

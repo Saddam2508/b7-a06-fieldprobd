@@ -3,15 +3,46 @@ import app from "./app";
 import config from "./config";
 import { prisma } from "./lib/prisma";
 import { connectRedis, disconnectRedis } from "./lib/redis";
+import { validateEnvironment } from "./config";
+import { retryFailedPaymentVouchers } from "./modules/payment/payment-voucher-delivery.service";
+import { authService } from "./modules/auth/auth.service";
 
 const port = config.port || 5000;
 
 async function main() {
   try {
+    validateEnvironment();
     await prisma.$connect();
     console.log("Database connected successfully");
 
     await connectRedis();
+
+    let voucherRetryRunning = false;
+    const runVoucherRetry = async () => {
+      if (voucherRetryRunning) return;
+      voucherRetryRunning = true;
+      try {
+        await retryFailedPaymentVouchers();
+      } catch (error) {
+        console.error("Scheduled payment voucher retry failed:", error);
+      } finally {
+        voucherRetryRunning = false;
+      }
+    };
+    await runVoucherRetry();
+    const voucherRetryTimer = setInterval(() => void runVoucherRetry(), 5 * 60_000);
+    voucherRetryTimer.unref();
+
+    const runSessionCleanup = async () => {
+      try {
+        await authService.cleanupExpiredSessions();
+      } catch (error) {
+        console.error("Expired auth session cleanup failed:", error instanceof Error ? error.message : "unknown error");
+      }
+    };
+    await runSessionCleanup();
+    const sessionCleanupTimer = setInterval(() => void runSessionCleanup(), 24 * 60 * 60_000);
+    sessionCleanupTimer.unref();
 
     app.listen(port, () => {
       console.log(`Server is running port ${port}`);

@@ -5,6 +5,7 @@ import { catchAsync } from "../../utils/catchAsync";
 import { sendResponse } from "../../utils/sendResponse";
 import { paymentService } from "./payment.service";
 import { Role } from "../../../generated/prisma/enums";
+import { getPagination } from "../../utils/pagination";
 
 // Create Stripe Checkout Session for a Booking
 const createBookingCheckoutSession = catchAsync(
@@ -68,7 +69,7 @@ const handleWebhook = catchAsync(
     const signature = req.headers["stripe-signature"];
 
     if (!signature || Array.isArray(signature)) {
-      throw new Error("Invalid Stripe webhook signature");
+      throw Object.assign(new Error("Invalid Stripe webhook signature"), { statusCode: 400 });
     }
 
     if (!Buffer.isBuffer(req.body)) {
@@ -98,16 +99,19 @@ const getAllPayments = catchAsync(
       throw new Error("User authentication required");
     }
 
-    const payments = await paymentService.getAllPaymentsFromDB(
+    const { page, limit } = getPagination(req);
+    const result = await paymentService.getAllPaymentsFromDB(
       userId,
       role,
+      page,
+      limit,
     );
 
     sendResponse(res, {
       success: true,
       statusCode: httpStatus.OK,
       message: "Payments fetched successfully",
-      data: { payments },
+      data: { payments: result.payments, pagination: { page: result.page, limit: result.limit, total: result.total, totalPages: result.totalPages } },
     });
   },
 );

@@ -56,7 +56,16 @@ const createReviewIntoDB = async (
       ...payload,
     },
     include: {
-      customer: true,
+      customer: {
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          role: true,
+          createdAt: true,
+          updatedAt: true,
+        },
+      },
       technician: true,
       booking: true,
     },
@@ -66,19 +75,47 @@ const createReviewIntoDB = async (
 
   return review;
 };
-const getAllReviewsFromDB = async (technicianId?: string) => {
-  const reviews = await prisma.review.findMany({
-    where: { ...(technicianId && { technicianId }) },
-    include: { customer: true, technician: true, booking: true },
-  });
+const getAllReviewsFromDB = async (technicianId?: string, page = 1, limit = 20) => {
+  const where = { ...(technicianId && { technicianId }) };
+  const [reviews, total] = await Promise.all([prisma.review.findMany({
+    where,
+    skip: (page - 1) * limit,
+    take: limit,
+    orderBy: { createdAt: "desc" },
+    include: {
+      customer: {
+        select: {
+          id: true,
+          name: true,
+          role: true,
+          createdAt: true,
+          updatedAt: true,
+        },
+      },
+      technician: true,
+      booking: true,
+    },
+  }), prisma.review.count({ where })]);
 
-  return reviews;
+  return { reviews, page, limit, total, totalPages: Math.ceil(total / limit) };
 };
 
 const getSingleReviewFromDB = async (id: string) => {
   const review = await prisma.review.findUnique({
     where: { id },
-    include: { customer: true, technician: true, booking: true },
+    include: {
+      customer: {
+        select: {
+          id: true,
+          name: true,
+          role: true,
+          createdAt: true,
+          updatedAt: true,
+        },
+      },
+      technician: true,
+      booking: true,
+    },
   });
 
   if (!review) {
@@ -92,10 +129,28 @@ const getMyReviewsFromDB = async (customerId: string) => {
   return prisma.review.findMany({
     where: { customerId },
     include: {
-      customer: true,
+      customer: {
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          role: true,
+          createdAt: true,
+          updatedAt: true,
+        },
+      },
       technician: {
         include: {
-          user: true,
+          user: {
+            select: {
+              id: true,
+              name: true,
+              email: true,
+              role: true,
+              createdAt: true,
+              updatedAt: true,
+            },
+          },
         },
       },
       booking: {
@@ -133,7 +188,16 @@ const updateReviewInDB = async (
     where: { id },
     data: payload,
     include: {
-      customer: true,
+      customer: {
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          role: true,
+          createdAt: true,
+          updatedAt: true,
+        },
+      },
       technician: true,
       booking: true,
     },

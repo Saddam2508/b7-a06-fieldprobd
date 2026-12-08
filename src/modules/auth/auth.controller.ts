@@ -3,6 +3,10 @@ import httpStatus from "http-status";
 import { catchAsync } from "../../utils/catchAsync";
 import { sendResponse } from "../../utils/sendResponse";
 import { authService } from "./auth.service";
+import { isProduction } from "../../config";
+import { createAuthCookieOptions } from "./auth.cookies";
+
+const authCookies = createAuthCookieOptions(isProduction);
 
 const loginUser = catchAsync(
   async (req: Request, res: Response, next: NextFunction) => {
@@ -10,25 +14,14 @@ const loginUser = catchAsync(
 
     const { accessToken, refreshToken } = await authService.loginUser(payload);
 
-    res.cookie("accessToken", accessToken, {
-      httpOnly: true,
-      secure: false,
-      sameSite: "none",
-      maxAge: 1000 * 60 * 60 * 24, // 24 hour or 1 day
-    });
-
-    res.cookie("refreshToken", refreshToken, {
-      httpOnly: true,
-      secure: false,
-      sameSite: "none",
-      maxAge: 1000 * 60 * 60 * 24 * 7, // 7 day
-    });
+    res.cookie("accessToken", accessToken, authCookies.access);
+    res.cookie("refreshToken", refreshToken, authCookies.refresh);
 
     sendResponse(res, {
       success: true,
       statusCode: httpStatus.OK,
       message: "User logged in successfully",
-      data: { accessToken, refreshToken },
+      data: { authenticated: true },
     });
   },
 );
@@ -37,25 +30,32 @@ const refreshToken = catchAsync(
   async (req: Request, res: Response, next: NextFunction) => {
     const refreshToken = req.cookies.refreshToken;
 
-    const { accessToken } = await authService.refreshToken(refreshToken);
+    const { accessToken, refreshToken: rotatedRefreshToken } = await authService.refreshToken(refreshToken);
 
-    res.cookie("accessToken", accessToken, {
-      httpOnly: true,
-      secure: false,
-      sameSite: "none",
-      maxAge: 1000 * 60 * 60 * 24, // 24 hour or 1 day
-    });
+    res.cookie("accessToken", accessToken, authCookies.access);
+    res.cookie("refreshToken", rotatedRefreshToken, authCookies.refresh);
 
     sendResponse(res, {
       success: true,
       statusCode: httpStatus.OK,
       message: "Token Refreshed Successfully",
-      data: {
-        accessToken,
-      },
+      data: { authenticated: true },
     });
   },
 );
+
+const logoutUser = catchAsync(async (req: Request, res: Response) => {
+  await authService.revokeSession(req.user!.id, req.user!.sessionId);
+  res.clearCookie("accessToken", authCookies.clear);
+  res.clearCookie("refreshToken", authCookies.clear);
+
+  sendResponse(res, {
+    success: true,
+    statusCode: httpStatus.OK,
+    message: "User logged out successfully",
+    data: { authenticated: false },
+  });
+});
 
 const verifyEmail = catchAsync(
   async (req: Request, res: Response) => {
@@ -120,6 +120,7 @@ const resetPassword = catchAsync(
 export const authController = {
   loginUser,
   refreshToken,
+  logoutUser,
   verifyEmail,
   resendVerificationOtp,
   forgotPassword,

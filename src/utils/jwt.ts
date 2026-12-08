@@ -21,8 +21,6 @@ const verifyToken = (token: string, secret: string) => {
       data: verifiedToken,
     };
   } catch (error: any) {
-    console.error(error);
-    console.log("Token verification failed:", error);
     return {
       success: false,
       error: error.message,

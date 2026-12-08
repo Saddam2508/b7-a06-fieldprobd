@@ -12,6 +12,8 @@ const createAvailability = catchAsync(
     const availability = await availabilityService.createAvailabilityIntoDB(
       technicianId as string,
       payload,
+      req.user!.id,
+      req.user!.role,
     );
 
     sendResponse(res, {
@@ -47,7 +49,12 @@ const updateAvailability = catchAsync(
     const payload = req.body;
 
     const updatedAvailability =
-      await availabilityService.updateAvailabilityInDB(id as string, payload);
+      await availabilityService.updateAvailabilityInDB(
+        id as string,
+        payload,
+        req.user!.id,
+        req.user!.role,
+      );
 
     sendResponse(res, {
       success: true,
@@ -63,7 +70,11 @@ const deleteAvailability = catchAsync(
     const { id } = req.params;
 
     const deletedAvailability =
-      await availabilityService.deleteAvailabilityFromDB(id as string);
+      await availabilityService.deleteAvailabilityFromDB(
+        id as string,
+        req.user!.id,
+        req.user!.role,
+      );
 
     sendResponse(res, {
       success: true,

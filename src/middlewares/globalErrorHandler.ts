@@ -1,6 +1,7 @@
 import type { NextFunction, Request, Response } from "express";
 import httpStatus from "http-status";
 import { Prisma } from "../../generated/prisma/client";
+import { isProduction } from "../config";
 
 export const globalErrorHandler = (
   err: any,
@@ -8,47 +9,56 @@ export const globalErrorHandler = (
   res: Response,
   next: NextFunction,
 ) => {
-  console.log("Error : ", err);
+  console.error("Request error:", err);
 
-  let statusCode;
+  let statusCode: number = httpStatus.INTERNAL_SERVER_ERROR;
   let errorMessage = err.message || "Internal Server Error";
-  let errorName = err.name || "Internal Server Error";
-  // let errorDetails = err.stack
+  let errorName = err.name || "Error";
 
   if (err instanceof Prisma.PrismaClientValidationError) {
     statusCode = httpStatus.BAD_REQUEST;
     errorMessage = "You have provided incorrect field type or missing fields";
   } else if (err instanceof Prisma.PrismaClientKnownRequestError) {
     if (err.code === "P2002") {
-      ((statusCode = httpStatus.BAD_REQUEST),
-        (errorMessage = "Duplicate Key Error"));
+      statusCode = httpStatus.CONFLICT;
+      errorMessage = "A record with these details already exists";
     } else if (err.code === "P2003") {
-      ((statusCode = httpStatus.BAD_REQUEST),
-        (errorMessage = "Foreign key constraint failed"));
+      statusCode = httpStatus.BAD_REQUEST;
+      errorMessage = "A referenced record is invalid";
     } else if (err.code === "P2025") {
-      ((statusCode = httpStatus.BAD_REQUEST),
-        (errorMessage =
-          "An operation failed because it depends on one or more records that were required but not found."));
+      statusCode = httpStatus.NOT_FOUND;
+      errorMessage = "Requested record was not found";
+    } else if (["P1000", "P1001", "P1002", "P1017"].includes(err.code)) {
+      statusCode = httpStatus.SERVICE_UNAVAILABLE;
+      errorMessage = "Database service is temporarily unavailable";
     }
   } else if (err instanceof Prisma.PrismaClientInitializationError) {
-    if (err.errorCode === "P1000") {
-      statusCode = httpStatus.UNAUTHORIZED;
-      errorMessage =
-        "Authentication failed against database server. Please Check Your Credentials";
-    } else if (err.errorCode === "P1001") {
-      statusCode = httpStatus.BAD_REQUEST;
-      errorMessage = "Can't reach database server";
-    }
+    statusCode = httpStatus.SERVICE_UNAVAILABLE;
+    errorMessage = "Database service is temporarily unavailable";
   } else if (err instanceof Prisma.PrismaClientUnknownRequestError) {
-    statusCode = httpStatus.INTERNAL_SERVER_ERROR;
     errorMessage = "Error occurred during query execution";
   }
 
-  res.status(httpStatus.INTERNAL_SERVER_ERROR).json({
+  const explicitStatusCode =
+    typeof err.statusCode === "number"
+      ? err.statusCode
+      : typeof err.status === "number" && err.status >= 400 && err.status < 600
+        ? err.status
+        : undefined;
+
+  statusCode = explicitStatusCode || statusCode;
+  if (isProduction && statusCode >= 500) {
+    errorMessage = "Internal Server Error";
+    errorName = "InternalServerError";
+  }
+
+  const response: Record<string, unknown> = {
     success: false,
-    statusCode: statusCode || httpStatus.INTERNAL_SERVER_ERROR,
+    statusCode,
     name: errorName,
     message: errorMessage,
-    error: err.stack,
-  });
+  };
+  if (!isProduction && Array.isArray(err.details)) response.details = err.details;
+
+  res.status(statusCode).json(response);
 };

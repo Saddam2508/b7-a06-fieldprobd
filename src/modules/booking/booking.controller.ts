@@ -4,6 +4,7 @@ import { catchAsync } from "../../utils/catchAsync";
 import { sendResponse } from "../../utils/sendResponse";
 import { bookingService } from "./booking.service";
 import { Role } from "../../../generated/prisma/enums";
+import { getPagination } from "../../utils/pagination";
 
 const createBooking = catchAsync(
   async (req: Request, res: Response, next: NextFunction) => {
@@ -27,15 +28,16 @@ const createBooking = catchAsync(
 const getAllBookings = catchAsync(async (req, res) => {
   const userId = req.user!.id;
   const role = req.user!.role;
+  const { page, limit } = getPagination(req);
 
-  let bookings;
+  let result;
 
   if (role === Role.CUSTOMER) {
-    bookings = await bookingService.getBookingsForCustomerUserFromDB(userId);
+    result = await bookingService.getBookingsForCustomerUserFromDB(userId, page, limit);
   } else if (role === Role.TECHNICIAN) {
-    bookings = await bookingService.getBookingsForTechnicianUserFromDB(userId);
+    result = await bookingService.getBookingsForTechnicianUserFromDB(userId, page, limit);
   } else if (role === Role.ADMIN) {
-    bookings = await bookingService.getAllBookingsFromDB();
+    result = await bookingService.getAllBookingsFromDB(page, limit);
   } else {
     throw new Error("You are not allowed to access bookings");
   }
@@ -44,7 +46,7 @@ const getAllBookings = catchAsync(async (req, res) => {
     success: true,
     statusCode: httpStatus.OK,
     message: "Bookings fetched successfully",
-    data: { bookings },
+    data: { bookings: result.bookings, pagination: { page: result.page, limit: result.limit, total: result.total, totalPages: result.totalPages } },
   });
 });
 
@@ -75,6 +77,8 @@ const updateBooking = catchAsync(
     const updatedBooking = await bookingService.updateBookingInDB(
       id as string,
       payload,
+      req.user!.id,
+      req.user!.role,
     );
 
     sendResponse(res, {
@@ -94,6 +98,8 @@ const updateBookingStatus = catchAsync(
     const updatedBooking = await bookingService.updateBookingStatusInDB(
       id as string,
       payload,
+      req.user!.id,
+      req.user!.role,
     );
 
     sendResponse(res, {
@@ -111,6 +117,8 @@ const deleteBooking = catchAsync(
 
     const deletedBooking = await bookingService.deleteBookingFromDB(
       id as string,
+      req.user!.id,
+      req.user!.role,
     );
 
     sendResponse(res, {
@@ -130,6 +138,7 @@ const cancelBooking = catchAsync(async (req, res) => {
     await bookingService.cancelBookingForCustomerUserFromDB(
       id as string,
       userId,
+      req.user!.role,
     );
 
   sendResponse(res, {

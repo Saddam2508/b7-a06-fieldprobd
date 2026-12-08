@@ -7,6 +7,9 @@ import { jwtUtils } from "../utils/jwt";
 import { prisma } from "../lib/prisma";
 import { Role } from "../../generated/prisma/enums";
 
+const httpError = (message: string, statusCode: number) =>
+  Object.assign(new Error(message), { statusCode });
+
 declare global {
   namespace Express {
     interface Request {
@@ -15,6 +18,7 @@ declare global {
         name: string;
         id: string;
         role: Role;
+        sessionId?: string;
       };
     }
   }
@@ -31,22 +35,36 @@ export const auth = (...requiredRoles: Role[]) => {
         : req.headers.authorization;
 
     if (!token) {
-      throw new Error(
+      throw httpError(
         "You are not logged in. Please log in to access this resource.",
+        401,
       );
     }
 
     const verifiedToken = jwtUtils.verifyToken(token, config.jwt_access_secret);
 
     if (!verifiedToken.success) {
-      throw new Error(verifiedToken.error);
+      throw httpError(verifiedToken.error, 401);
     }
 
-    const { email, name, id, role } = verifiedToken.data as JwtPayload;
+    const { email, name, id, role, sid } = verifiedToken.data as JwtPayload & { sid?: unknown };
+
+    if (typeof sid !== "string") {
+      throw httpError("Session is no longer active. Please log in again.", 401);
+    }
+    const session = await prisma.authSession.findFirst({
+      where: { id: sid, userId: id, revokedAt: null, expiresAt: { gt: new Date() } },
+      select: { id: true },
+    });
+    const isLogoutRequest = req.method === "POST" && req.path === "/logout";
+    if (!session && !isLogoutRequest) {
+      throw httpError("Session is no longer active. Please log in again.", 401);
+    }
 
     if (requiredRoles.length && !requiredRoles.includes(role)) {
-      throw new Error(
+      throw httpError(
         "Forbidden. You don't have permission to access this resource.",
+        403,
       );
     }
 
@@ -60,11 +78,11 @@ export const auth = (...requiredRoles: Role[]) => {
     });
 
     if (!user) {
-      throw new Error("User not found. Please log in again.");
+      throw httpError("User not found. Please log in again.", 401);
     }
 
     if (user.activeStatus === "BAN") {
-      throw new Error("Your account has been blocked. Please contact support.");
+      throw httpError("Your account has been blocked. Please contact support.", 403);
     }
 
     req.user = {
@@ -72,6 +90,7 @@ export const auth = (...requiredRoles: Role[]) => {
       name,
       id,
       role,
+      sessionId: sid,
     };
 
     next();

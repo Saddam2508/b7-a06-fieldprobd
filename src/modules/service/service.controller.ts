@@ -3,6 +3,7 @@ import httpStatus from "http-status";
 import { catchAsync } from "../../utils/catchAsync";
 import { sendResponse } from "../../utils/sendResponse";
 import { serviceService } from "./service.service";
+import { getPagination } from "../../utils/pagination";
 
 const createService = catchAsync(
   async (req: Request, res: Response, next: NextFunction) => {
@@ -21,22 +22,28 @@ const createService = catchAsync(
 
 const getAllServices = catchAsync(
   async (req: Request, res: Response, next: NextFunction) => {
-    const { type, location, rating } = req.query;
+    const { type, location, rating, search, sortBy, sortOrder } = req.query;
+    const { page, limit } = getPagination(req);
 
-    const services = await serviceService.getAllServicesFromDB({
+    const result = await serviceService.getAllServicesFromDB({
       ...(typeof type === "string" && { type }),
       ...(typeof location === "string" && { location }),
-      ...(typeof rating === "string" &&
+      ...((typeof rating === "number" || typeof rating === "string") &&
         !Number.isNaN(Number(rating)) && {
           minRating: Number(rating),
         }),
+      ...(typeof search === "string" && { search }),
+      ...(typeof sortBy === "string" && { sortBy: sortBy as "createdAt" | "price" | "rating" }),
+      ...(typeof sortOrder === "string" && { sortOrder: sortOrder as "asc" | "desc" }),
+      page,
+      limit,
     });
 
     sendResponse(res, {
       success: true,
       statusCode: httpStatus.OK,
       message: "Services fetched successfully",
-      data: { services },
+      data: { services: result.services, pagination: { page: result.page, limit: result.limit, total: result.total, totalPages: result.totalPages } },
     });
   },
 );
@@ -44,13 +51,14 @@ const getAllServices = catchAsync(
 const getMyServices = catchAsync(async (req: Request, res: Response) => {
   const userId = req.user?.id as string;
 
-  const services = await serviceService.getMyServicesFromDB(userId);
+    const { page, limit } = getPagination(req);
+    const result = await serviceService.getMyServicesFromDB(userId, page, limit);
 
   sendResponse(res, {
     success: true,
     statusCode: httpStatus.OK,
     message: "My services fetched successfully",
-    data: { services },
+    data: { services: result.services, pagination: { page: result.page, limit: result.limit, total: result.total, totalPages: result.totalPages } },
   });
 });
 
@@ -76,6 +84,8 @@ const updateService = catchAsync(
     const updatedService = await serviceService.updateServiceInDB(
       id as string,
       payload,
+      req.user!.id,
+      req.user!.role,
     );
 
     sendResponse(res, {
@@ -93,6 +103,8 @@ const deleteService = catchAsync(
 
     const deletedService = await serviceService.deleteServiceFromDB(
       id as string,
+      req.user!.id,
+      req.user!.role,
     );
 
     sendResponse(res, {

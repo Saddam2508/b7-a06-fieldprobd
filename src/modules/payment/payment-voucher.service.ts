@@ -54,7 +54,7 @@ export const createPaymentVoucherPdf = (
 
     doc.text(`Voucher Number: ${voucherNumber}`);
     doc.text(`Payment ID: ${data.paymentId}`);
-    doc.text(`Payment Date: ${data.paidAt.toLocaleString("en-US")}`);
+    doc.text(`Payment Date: ${data.paidAt.toLocaleString("en-US", { timeZone: "UTC" })} UTC`);
 
     doc.moveDown(1.5);
 

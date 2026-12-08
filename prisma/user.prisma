@@ -18,6 +18,8 @@ model User {
   // Technician side relation (1-1)
   technicianProfile TechnicianProfile?
   payments          Payment[]
+  auditLogs         AuditLog[]
+  authSessions      AuthSession[]
 
   @@map("users")
 }

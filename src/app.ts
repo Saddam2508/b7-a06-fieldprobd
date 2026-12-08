@@ -1,9 +1,10 @@
 import cookieParser from "cookie-parser";
 import cors from "cors";
 import express from "express";
-import type { Application, Request, Response } from "express";
+import helmet from "helmet";
+import { Router, type Application, type Request, type Response } from "express";
 
-import config from "./config";
+import { allowedOrigins } from "./config";
 import { globalErrorHandler } from "./middlewares/globalErrorHandler";
 import { notFound } from "./middlewares/notFound";
 import { userRoutes } from "./modules/user/user.route";
@@ -17,38 +18,52 @@ import { bookingRoutes } from "./modules/booking/booking.route";
 import { paymentRoutes } from "./modules/payment/payment.route";
 import { reviewRoutes } from "./modules/review/review.route";
 import { adminRoutes } from "./modules/admin/admin.route";
+import { technicianPanelRoutes } from "./modules/technician-panel/technicianPanel.route";
 
 const app: Application = express();
+const apiRouter = Router();
 
+app.set("trust proxy", 1);
+app.use(helmet());
 app.use(
   cors({
-    origin: config.app_url || "http://localhost:3000",
+    origin(origin, callback) {
+      if (!origin || allowedOrigins.includes(origin)) {
+        callback(null, true);
+        return;
+      }
+      callback(Object.assign(new Error("Origin is not allowed by CORS"), { statusCode: 403 }));
+    },
     credentials: true,
   }),
 );
 
-//stripe middleware
-app.use("/api/payments/webhook", express.raw({ type: "application/json" }));
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
+// Keep Stripe's raw body available for signature verification on both prefixes.
+app.use(["/api/payments/webhook", "/api/v1/payments/webhook"], express.raw({ type: "application/json" }));
+app.use(express.json({ limit: "1mb" }));
+app.use(express.urlencoded({ extended: false, limit: "1mb" }));
 app.use(cookieParser());
 
 app.get("/", (req: Request, res: Response) => {
   res.send("Hello, World!");
 });
 
-// app.post()
-app.use("/api/auth", userRoutes);
-app.use("/api/auth", authRoutes);
-app.use("/api/profiles", profileRoutes);
-app.use("/api/services", serviceRoutes);
-app.use("/api/categories", serviceCategoryRoutes);
-app.use("/api/technicians", technicianRoutes);
-app.use("/api", availabilityRoutes);
-app.use("/api/bookings", bookingRoutes);
-app.use("/api/payments", paymentRoutes);
-app.use("/api/reviews", reviewRoutes);
-app.use("/api/admin", adminRoutes);
+apiRouter.use("/auth", userRoutes);
+apiRouter.use("/auth", authRoutes);
+apiRouter.use("/profiles", profileRoutes);
+apiRouter.use("/services", serviceRoutes);
+apiRouter.use("/categories", serviceCategoryRoutes);
+apiRouter.use("/technicians", technicianRoutes);
+apiRouter.use("/", availabilityRoutes);
+apiRouter.use("/bookings", bookingRoutes);
+apiRouter.use("/payments", paymentRoutes);
+apiRouter.use("/reviews", reviewRoutes);
+apiRouter.use("/admin", adminRoutes);
+apiRouter.use("/technician-panel", technicianPanelRoutes);
+
+// Keep the legacy prefix working while exposing the versioned API.
+app.use("/api/v1", apiRouter);
+app.use("/api", apiRouter);
 app.use(notFound);
 
 app.use(globalErrorHandler);

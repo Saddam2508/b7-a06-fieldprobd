@@ -1,13 +1,15 @@
+
 model User {
-  id           String       @id @default(uuid())
-  name         String       @db.VarChar(255)
-  email        String       @unique
-  password     String
-  activeStatus ActiveStatus @default(UNBAN)
-  role         Role         @default(CUSTOMER)
-  createdAt    DateTime     @default(now())
-  updatedAt    DateTime     @updatedAt
-  profile      Profile?
+  id                String       @id @default(uuid())
+  name              String       @db.VarChar(255)
+  email             String       @unique
+  password          String
+  activeStatus      ActiveStatus @default(UNBAN)
+  role              Role         @default(CUSTOMER)
+  isEmailVerified   Boolean      @default(false)
+  createdAt         DateTime     @default(now())
+  updatedAt         DateTime     @updatedAt
+  profile           Profile?
 
   // Customer side relations
   bookings Booking[] @relation("CustomerBookings")

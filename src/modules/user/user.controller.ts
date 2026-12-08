@@ -5,16 +5,16 @@ import { sendResponse } from "../../utils/sendResponse";
 import { userService } from "./user.service";
 
 const registerUser = catchAsync(
-  async (req: Request, res: Response, next: NextFunction) => {
+  async (req: Request, res: Response) => {
     const payload = req.body;
 
-    const user = await userService.registerUserIntoDB(payload);
+    const result = await userService.registerUserIntoDB(payload);
 
     sendResponse(res, {
       success: true,
       statusCode: httpStatus.CREATED,
-      message: "User registered successfully",
-      data: { user },
+      message: "Registration successful. Please verify your email.",
+      data: result,
     });
   },
 );

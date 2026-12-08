@@ -57,7 +57,35 @@ const refreshToken = catchAsync(
   },
 );
 
+const verifyEmail = catchAsync(
+  async (req: Request, res: Response) => {
+    const result = await authService.verifyEmail(req.body);
+
+    sendResponse(res, {
+      success: true,
+      statusCode: httpStatus.OK,
+      message: result.message,
+      data: result,
+    });
+  },
+);
+
+const resendVerificationOtp = catchAsync(
+  async (req: Request, res: Response) => {
+    const result = await authService.resendVerificationOtp(req.body);
+
+    sendResponse(res, {
+      success: true,
+      statusCode: httpStatus.OK,
+      message: result.message,
+      data: result,
+    });
+  },
+);
+
 export const authController = {
   loginUser,
   refreshToken,
+  verifyEmail,
+  resendVerificationOtp
 };

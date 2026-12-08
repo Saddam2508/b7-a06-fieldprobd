@@ -17,4 +17,6 @@ export default {
   stripe_secret_key: process.env.STRIPE_SECRET_KEY!,
   stripe_price_id: process.env.STRIPE_PRICE_ID!,
   stripe_webhook_secret: process.env.STRIPE_WEBHOOK_SECRET!,
+  REDIS_URL:process.env.REDIS_URL,
+  OTP_SECRET:process.env.OTP_SECRET
 };

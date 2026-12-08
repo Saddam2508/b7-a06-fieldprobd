@@ -1,4 +1,4 @@
-
+import { PaymentStatus } from "../../../generated/prisma/enums";
 import { prisma } from "../../lib/prisma";
 import { sendPaymentVoucherEmail } from "./payment-email.service";
 
@@ -6,14 +6,17 @@ interface DeliverPaymentVoucherParams {
   paymentId: string;
 }
 
+const MAX_DELIVERY_ATTEMPTS = 5;
+
+// --------------------------------------------------
+// Deliver Payment Voucher
+// --------------------------------------------------
+
 export const deliverPaymentVoucher = async ({
   paymentId,
 }: DeliverPaymentVoucherParams) => {
-  // 1. Get payment with booking, customer, service and voucher delivery
   const payment = await prisma.payment.findUnique({
-    where: {
-      id: paymentId,
-    },
+    where: { id: paymentId },
     include: {
       booking: {
         include: {
@@ -29,8 +32,7 @@ export const deliverPaymentVoucher = async ({
     throw new Error("Payment not found");
   }
 
-  // 2. Voucher can only be sent after successful payment
-  if (payment.status !== "PAID") {
+  if (payment.status !== PaymentStatus.PAID) {
     throw new Error("Voucher can only be sent after successful payment");
   }
 
@@ -38,7 +40,7 @@ export const deliverPaymentVoucher = async ({
     throw new Error("Booking information not found");
   }
 
-  // 3. Prevent duplicate voucher emails
+  // Do not send an already delivered voucher again.
   if (payment.paymentVoucherDelivery?.status === "SENT") {
     return {
       sent: true,
@@ -46,11 +48,9 @@ export const deliverPaymentVoucher = async ({
     };
   }
 
-  // 4. Create delivery record if it does not exist
+  // Create delivery record if it does not exist.
   const delivery = await prisma.paymentVoucherDelivery.upsert({
-    where: {
-      paymentId,
-    },
+    where: { paymentId },
     create: {
       paymentId,
       status: "PENDING",
@@ -58,12 +58,28 @@ export const deliverPaymentVoucher = async ({
     update: {},
   });
 
-  // 5. Claim delivery to prevent concurrent duplicate emails
+  // Do not exceed the retry limit.
+  if (delivery.attempts >= MAX_DELIVERY_ATTEMPTS) {
+    return {
+      sent: false,
+      retryLimitReached: true,
+      attempts: delivery.attempts,
+    };
+  }
+
+  /*
+   * Atomically claim the delivery.
+   * Only PENDING or FAILED records can be claimed.
+   * PROCESSING prevents another concurrent request from sending.
+   */
   const claimed = await prisma.paymentVoucherDelivery.updateMany({
     where: {
       id: delivery.id,
       status: {
         in: ["PENDING", "FAILED"],
+      },
+      attempts: {
+        lt: MAX_DELIVERY_ATTEMPTS,
       },
     },
     data: {
@@ -75,22 +91,19 @@ export const deliverPaymentVoucher = async ({
     },
   });
 
-  // Another process may already be sending the voucher
   if (claimed.count === 0) {
     return {
       sent: false,
-      processing: true,
+      processing: delivery.status === "PROCESSING",
+      retryLimitReached: delivery.attempts >= MAX_DELIVERY_ATTEMPTS,
     };
   }
 
   try {
-    // 6. Get customer and service information
     const customer = payment.booking.customer;
     const service = payment.booking.service;
 
-    const transactionId = payment.transactionId;
-
-    if (!transactionId) {
+    if (!payment.transactionId) {
       throw new Error("Payment transaction ID not found");
     }
 
@@ -98,7 +111,6 @@ export const deliverPaymentVoucher = async ({
       throw new Error("Customer email not found");
     }
 
-    // 7. Generate PDF and send voucher email
     await sendPaymentVoucherEmail({
       paymentId: payment.id,
       customerName: customer.name,
@@ -108,15 +120,12 @@ export const deliverPaymentVoucher = async ({
       amount: Number(payment.amount),
       currency: payment.currency,
       paymentMethod: payment.method,
-      transactionId,
+      transactionId: payment.transactionId,
       paidAt: payment.paidAt ?? new Date(),
     });
 
-    // 8. Update delivery status after successful email
     await prisma.paymentVoucherDelivery.update({
-      where: {
-        id: delivery.id,
-      },
+      where: { id: delivery.id },
       data: {
         status: "SENT",
         sentAt: new Date(),
@@ -124,33 +133,82 @@ export const deliverPaymentVoucher = async ({
       },
     });
 
+    console.log("PAYMENT_VOUCHER_SENT:", {
+      paymentId,
+      deliveryId: delivery.id,
+    });
+
     return {
       sent: true,
       duplicate: false,
     };
   } catch (error) {
-    // 9. Record email delivery failure
     const message =
       error instanceof Error
         ? error.message
         : "Unknown voucher email error";
 
     await prisma.paymentVoucherDelivery.update({
-      where: {
-        id: delivery.id,
-      },
+      where: { id: delivery.id },
       data: {
         status: "FAILED",
         lastError: message,
       },
     });
 
-    // Payment remains PAID even if voucher email fails
-    console.error("Payment voucher email failed:", message);
+    // Payment remains PAID even when email delivery fails.
+    console.error("PAYMENT_VOUCHER_EMAIL_FAILED:", {
+      paymentId,
+      error: message,
+    });
 
     return {
       sent: false,
       error: message,
     };
   }
+};
+
+// --------------------------------------------------
+// Retry Failed Voucher Deliveries
+// --------------------------------------------------
+
+export const retryFailedPaymentVouchers = async () => {
+  const failedDeliveries = await prisma.paymentVoucherDelivery.findMany({
+    where: {
+      status: "FAILED",
+      attempts: {
+        lt: MAX_DELIVERY_ATTEMPTS,
+      },
+      payment: {
+        is: {
+          status: PaymentStatus.PAID,
+        },
+      },
+    },
+    select: {
+      paymentId: true,
+    },
+    orderBy: {
+      updatedAt: "asc",
+    },
+  });
+
+  const results = [];
+
+  for (const delivery of failedDeliveries) {
+    const result = await deliverPaymentVoucher({
+      paymentId: delivery.paymentId,
+    });
+
+    results.push({
+      paymentId: delivery.paymentId,
+      ...result,
+    });
+  }
+
+  return {
+    total: failedDeliveries.length,
+    results,
+  };
 };

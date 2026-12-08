@@ -1,12 +1,12 @@
-
 import { Stripe } from "stripe";
 import { PaymentStatus, Role } from "../../../generated/prisma/enums";
 import config from "../../config";
 import { prisma } from "../../lib/prisma";
 import { stripe } from "../../lib/stripe";
+import { deliverPaymentVoucher } from "./payment-voucher-delivery.service";
 
 // --------------------------------------------------
-// Helper: Error check
+// Helper: Prisma unique error
 // --------------------------------------------------
 
 const isPrismaUniqueError = (error: unknown): boolean => {
@@ -67,7 +67,7 @@ const validateStripeSession = (
 };
 
 // --------------------------------------------------
-// Shared Select: Payment validation fields
+// Shared Select
 // --------------------------------------------------
 
 const paymentValidationSelect = {
@@ -81,16 +81,71 @@ const paymentValidationSelect = {
 } as const;
 
 // --------------------------------------------------
+// Helper: Voucher delivery after payment
+// --------------------------------------------------
+
+const processVoucherDelivery = async (paymentId: string) => {
+  try {
+    const result = await deliverPaymentVoucher({ paymentId });
+
+    console.log("VOUCHER_DELIVERY_RESULT:", {
+      paymentId,
+      ...result,
+    });
+
+    return result;
+  } catch (error) {
+    // Voucher failure must not reverse a successful payment.
+    console.error("VOUCHER_DELIVERY_ERROR:", {
+      paymentId,
+      error: error instanceof Error ? error.message : error,
+    });
+
+    return {
+      sent: false,
+      error: error instanceof Error ? error.message : "Unknown error",
+    };
+  }
+};
+
+// --------------------------------------------------
+// Helper: Recover voucher delivery for a Stripe Session
+// --------------------------------------------------
+
+const recoverVoucherDelivery = async (
+  session: Stripe.Checkout.Session,
+) => {
+  const paymentId = session.metadata?.paymentId;
+  const bookingId = session.metadata?.bookingId;
+  const userId = session.metadata?.userId;
+
+  if (!paymentId || !bookingId || !userId) {
+    return;
+  }
+
+  const payment = await prisma.payment.findFirst({
+    where: {
+      id: paymentId,
+      bookingId,
+      userId,
+      stripeSessionId: session.id,
+      status: PaymentStatus.PAID,
+    },
+    select: {
+      id: true,
+    },
+  });
+
+  if (payment) {
+    await processVoucherDelivery(payment.id);
+  }
+};
+
+// --------------------------------------------------
 // 1. Handle Stripe Webhook
 // --------------------------------------------------
 
-
-
-
-const handleWebhook = async (
-  payload: Buffer,
-  signature: string,
-) => {
+const handleWebhook = async (payload: Buffer, signature: string) => {
   if (!signature) {
     throw new Error("Stripe signature is required");
   }
@@ -101,7 +156,6 @@ const handleWebhook = async (
 
   let event: Stripe.Event;
 
-  // Verify Stripe webhook signature
   try {
     event = stripe.webhooks.constructEvent(
       payload,
@@ -115,7 +169,6 @@ const handleWebhook = async (
         : "Invalid Stripe webhook signature";
 
     console.error("WEBHOOK_SIGNATURE_ERROR:", message);
-
     throw new Error(`Webhook Error: ${message}`);
   }
 
@@ -125,16 +178,12 @@ const handleWebhook = async (
     livemode: event.livemode,
   });
 
+  let paymentIdForDelivery: string | null = null;
+  let successfulSession: Stripe.Checkout.Session | null = null;
+
   try {
     await prisma.$transaction(async (tx) => {
-      // Idempotency: prevent duplicate event processing
-      const webhookEventDelegate = (
-        tx as unknown as {
-          paymentWebhookEvent: typeof prisma.paymentWebhookEvent;
-        }
-      ).paymentWebhookEvent;
-
-      await webhookEventDelegate.create({
+      await tx.paymentWebhookEvent.create({
         data: {
           eventId: event.id,
           eventType: event.type,
@@ -161,7 +210,6 @@ const handleWebhook = async (
               sessionId: session.id,
               paymentStatus: session.payment_status,
             });
-
             break;
           }
 
@@ -181,18 +229,7 @@ const handleWebhook = async (
             );
           }
 
-          // Validate amount, currency and customer
           validateStripeSession(session, payment);
-
-          if (payment.status === PaymentStatus.PAID) {
-            break;
-          }
-
-          if (payment.status !== PaymentStatus.PENDING) {
-            throw new Error(
-              `Payment is not in PENDING status. Current status: ${payment.status}`,
-            );
-          }
 
           const transactionId =
             typeof session.payment_intent === "string"
@@ -203,10 +240,21 @@ const handleWebhook = async (
             throw new Error("Stripe transaction ID not found");
           }
 
+          if (payment.status === PaymentStatus.PAID) {
+            // Already paid: still attempt voucher delivery after transaction.
+            paymentIdForDelivery = payment.id;
+            successfulSession = session;
+            break;
+          }
+
+          if (payment.status !== PaymentStatus.PENDING) {
+            throw new Error(
+              `Payment is not in PENDING status. Current status: ${payment.status}`,
+            );
+          }
+
           await tx.payment.update({
-            where: {
-              id: payment.id,
-            },
+            where: { id: payment.id },
             data: {
               status: PaymentStatus.PAID,
               transactionId,
@@ -214,10 +262,13 @@ const handleWebhook = async (
             },
           });
 
+          paymentIdForDelivery = payment.id;
+          successfulSession = session;
+
           console.log("PAYMENT_MARKED_AS_PAID:", {
             paymentId: payment.id,
             bookingId: payment.bookingId,
-            userId: payment.id,
+            userId,
             transactionId,
           });
 
@@ -236,7 +287,6 @@ const handleWebhook = async (
             console.warn("FAILED_SESSION_METADATA_MISSING:", {
               sessionId: session.id,
             });
-
             break;
           }
 
@@ -263,7 +313,6 @@ const handleWebhook = async (
         }
 
         default:
-          // Other Stripe events are ignored
           break;
       }
     });
@@ -276,25 +325,29 @@ const handleWebhook = async (
     console.error("WEBHOOK_PROCESSING_ERROR:", {
       eventId: event.id,
       eventType: event.type,
-      error:
-        error instanceof Error
-          ? error.message
-          : error,
+      error: error instanceof Error ? error.message : error,
     });
 
-    // Handle duplicate webhook event
     if (isPrismaUniqueError(error)) {
       const existingEvent = await prisma.paymentWebhookEvent.findUnique({
-        where: {
-          eventId: event.id,
-        },
-        select: {
-          id: true,
-        },
+        where: { eventId: event.id },
+        select: { id: true },
       });
 
       if (existingEvent) {
         console.log("DUPLICATE_WEBHOOK_EVENT:", event.id);
+
+        // A previous attempt may have saved PAID but failed before delivery.
+        if (
+          event.type === "checkout.session.completed" ||
+          event.type === "checkout.session.async_payment_succeeded"
+        ) {
+          const session = event.data.object as Stripe.Checkout.Session;
+
+          if (session.payment_status === "paid") {
+            await recoverVoucherDelivery(session);
+          }
+        }
 
         return {
           received: true,
@@ -306,13 +359,16 @@ const handleWebhook = async (
     throw error;
   }
 
+  // IMPORTANT: Delivery happens only after the payment transaction commits.
+  if (paymentIdForDelivery && successfulSession) {
+    await processVoucherDelivery(paymentIdForDelivery);
+  }
+
   return {
     received: true,
+    voucherDeliveryAttempted: Boolean(paymentIdForDelivery),
   };
 };
-
-
-
 
 // --------------------------------------------------
 // 2. Get All Payments (Role Based)
@@ -327,9 +383,7 @@ const getAllPaymentsFromDB = async (userId: string, role: Role) => {
             booking: {
               is: {
                 technician: {
-                  is: {
-                    userId,
-                  },
+                  is: { userId },
                 },
               },
             },
@@ -339,15 +393,13 @@ const getAllPaymentsFromDB = async (userId: string, role: Role) => {
               { userId },
               {
                 booking: {
-                  is: {
-                    customerId: userId,
-                  },
+                  is: { customerId: userId },
                 },
               },
             ],
           };
 
-  const payments = await prisma.payment.findMany({
+  return prisma.payment.findMany({
     where,
     include: {
       booking: {
@@ -361,12 +413,10 @@ const getAllPaymentsFromDB = async (userId: string, role: Role) => {
       createdAt: "desc",
     },
   });
-
-  return payments;
 };
 
 // --------------------------------------------------
-// 3. Get Single Payment (Ownership Check)
+// 3. Get Single Payment
 // --------------------------------------------------
 
 const getSinglePaymentFromDB = async (
@@ -383,9 +433,7 @@ const getSinglePaymentFromDB = async (
             booking: {
               is: {
                 technician: {
-                  is: {
-                    userId,
-                  },
+                  is: { userId },
                 },
               },
             },
@@ -396,9 +444,7 @@ const getSinglePaymentFromDB = async (
               { userId },
               {
                 booking: {
-                  is: {
-                    customerId: userId,
-                  },
+                  is: { customerId: userId },
                 },
               },
             ],
@@ -424,7 +470,7 @@ const getSinglePaymentFromDB = async (
 };
 
 // --------------------------------------------------
-// 4. Get Payment By Booking (Ownership Check)
+// 4. Get Payment By Booking
 // --------------------------------------------------
 
 const getPaymentByBookingFromDB = async (
@@ -441,9 +487,7 @@ const getPaymentByBookingFromDB = async (
             booking: {
               is: {
                 technician: {
-                  is: {
-                    userId,
-                  },
+                  is: { userId },
                 },
               },
             },
@@ -451,9 +495,7 @@ const getPaymentByBookingFromDB = async (
         : {
             bookingId,
             booking: {
-              is: {
-                customerId: userId,
-              },
+              is: { customerId: userId },
             },
           };
 
@@ -480,13 +522,11 @@ const getPaymentByBookingFromDB = async (
 // 5. Create Booking Checkout Session
 // --------------------------------------------------
 
-
-
-
 const createBookingCheckoutSession = async (
   bookingId: string,
   userId: string,
 ) => {
+  // Read booking and customer information.
   const booking = await prisma.booking.findUnique({
     where: { id: bookingId },
     include: {
@@ -500,12 +540,10 @@ const createBookingCheckoutSession = async (
     throw new Error("Booking not found");
   }
 
-  // Verify booking ownership
   if (booking.customerId !== userId) {
     throw new Error("You are not authorized to pay for this booking");
   }
 
-  // Only completed bookings can be paid
   if (booking.status !== "COMPLETED") {
     throw new Error("Payment is only available after service completion");
   }
@@ -518,7 +556,6 @@ const createBookingCheckoutSession = async (
     throw new Error("A payment is already pending for this booking");
   }
 
-  // Calculate payment amount
   const amount = Number(booking.service.price);
   const amountInPaisa = Math.round(amount * 100);
 
@@ -528,52 +565,77 @@ const createBookingCheckoutSession = async (
 
   const user = booking.customer;
 
-  // Find existing Stripe customer
+  // Reuse an existing Stripe customer if available.
   const existingStripeCustomer = await prisma.payment.findFirst({
     where: {
       userId,
-      stripeCustomerId: {
-        not: "",
-      },
+      stripeCustomerId: { not: null },
     },
     select: {
       stripeCustomerId: true,
     },
   });
 
-  let customerId = existingStripeCustomer?.stripeCustomerId;
+  let customerId = existingStripeCustomer?.stripeCustomerId ?? null;
 
-  // Create Stripe customer if not exists
   if (!customerId) {
     const customer = await stripe.customers.create({
       email: user.email,
       name: user.name,
-      metadata: {
-        userId,
-      },
+      metadata: { userId },
     });
 
     customerId = customer.id;
   }
 
-  // Create or reuse payment record
-  const payment = booking.payment
-    ? await prisma.payment.update({
-        where: {
-          id: booking.payment.id,
-        },
-        data: {
-          amount,
-          currency: "bdt",
-          stripeCustomerId: customerId,
-          method: "STRIPE",
-          status: PaymentStatus.PENDING,
-          transactionId: null,
-          stripeSessionId: null,
-          paidAt: null,
-        },
-      })
-    : await prisma.payment.create({
+  /*
+   * Claim the booking payment record atomically.
+   * Serializable isolation helps prevent concurrent checkout creation.
+   */
+  const payment = await prisma.$transaction(
+    async (tx) => {
+      const currentBooking = await tx.booking.findUnique({
+        where: { id: bookingId },
+        include: { payment: true },
+      });
+
+      if (!currentBooking) {
+        throw new Error("Booking not found");
+      }
+
+      if (currentBooking.customerId !== userId) {
+        throw new Error("You are not authorized to pay for this booking");
+      }
+
+      if (currentBooking.status !== "COMPLETED") {
+        throw new Error("Payment is only available after service completion");
+      }
+
+      if (currentBooking.payment?.status === PaymentStatus.PAID) {
+        throw new Error("This booking has already been paid");
+      }
+
+      if (currentBooking.payment?.status === PaymentStatus.PENDING) {
+        throw new Error("A payment is already pending for this booking");
+      }
+
+      if (currentBooking.payment) {
+        return tx.payment.update({
+          where: { id: currentBooking.payment.id },
+          data: {
+            amount,
+            currency: "bdt",
+            stripeCustomerId: customerId,
+            method: "STRIPE",
+            status: PaymentStatus.PENDING,
+            transactionId: null,
+            stripeSessionId: null,
+            paidAt: null,
+          },
+        });
+      }
+
+      return tx.payment.create({
         data: {
           bookingId,
           userId,
@@ -584,8 +646,12 @@ const createBookingCheckoutSession = async (
           status: PaymentStatus.PENDING,
         },
       });
+    },
+    {
+      isolationLevel: "Serializable",
+    },
+  );
 
-  // Stripe webhook metadata
   const metadata = {
     paymentId: payment.id,
     bookingId: booking.id,
@@ -606,9 +672,7 @@ const createBookingCheckoutSession = async (
             product_data: {
               name: booking.service.title,
               ...(booking.service.description
-                ? {
-                    description: booking.service.description,
-                  }
+                ? { description: booking.service.description }
                 : {}),
             },
             unit_amount: amountInPaisa,
@@ -620,7 +684,6 @@ const createBookingCheckoutSession = async (
       payment_method_types: ["card"],
 
       success_url: `${config.app_url}/dashboard/customer/payments/success?session_id={CHECKOUT_SESSION_ID}`,
-
       cancel_url: `${config.app_url}/dashboard/customer/payments/cancel`,
 
       metadata,
@@ -634,11 +697,8 @@ const createBookingCheckoutSession = async (
       throw new Error("Unable to create Stripe Checkout URL");
     }
 
-    // Save Stripe session ID
     await prisma.payment.update({
-      where: {
-        id: payment.id,
-      },
+      where: { id: payment.id },
       data: {
         stripeSessionId: session.id,
       },
@@ -651,7 +711,6 @@ const createBookingCheckoutSession = async (
   } catch (error) {
     console.error("CHECKOUT_SESSION_ERROR:", error);
 
-    // Expire session if it was created but could not be saved
     if (session) {
       try {
         await stripe.checkout.sessions.expire(session.id);
@@ -662,9 +721,7 @@ const createBookingCheckoutSession = async (
 
     try {
       await prisma.payment.update({
-        where: {
-          id: payment.id,
-        },
+        where: { id: payment.id },
         data: {
           status: PaymentStatus.FAILED,
           stripeSessionId: null,
@@ -678,9 +735,6 @@ const createBookingCheckoutSession = async (
   }
 };
 
-
-
-
 // --------------------------------------------------
 // 6. Verify Booking Checkout Session
 // --------------------------------------------------
@@ -693,7 +747,6 @@ const verifyBookingCheckoutSession = async (
     throw new Error("Stripe Session ID is required");
   }
 
-  // Retrieve Session directly from Stripe
   const session = await stripe.checkout.sessions.retrieve(sessionId);
 
   const paymentId = session.metadata?.paymentId;
@@ -704,7 +757,6 @@ const verifyBookingCheckoutSession = async (
     throw new Error("Invalid Stripe Checkout Session metadata");
   }
 
-  // Verify customer ownership
   if (sessionUserId !== userId) {
     throw new Error("You are not authorized to verify this payment");
   }
@@ -723,7 +775,6 @@ const verifyBookingCheckoutSession = async (
     throw new Error("Payment record not found or Session mismatch");
   }
 
-  // Verify amount, currency, customer and session ID
   validateStripeSession(session, payment);
 
   if (session.payment_status !== "paid") {
@@ -733,7 +784,6 @@ const verifyBookingCheckoutSession = async (
     };
   }
 
-  // Webhook must confirm payment in Database
   if (payment.status !== PaymentStatus.PAID) {
     return {
       verified: false,

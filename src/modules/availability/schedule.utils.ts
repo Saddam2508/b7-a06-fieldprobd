@@ -16,7 +16,7 @@ export const lockTechnicianSchedule = async (
   tx: Prisma.TransactionClient,
   technicianId: string,
 ) => {
-  await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${technicianId}))`;
+  await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${technicianId}))::text AS lock_result`;
 };
 
 export const validateAvailabilitySlots = (slots: TCreateAvailability[]) => {

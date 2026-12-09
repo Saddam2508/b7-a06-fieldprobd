@@ -85,7 +85,7 @@ test("booking status transition table rejects invalid and repeated transitions",
   assert.equal(isBookingStatusTransitionAllowed(BookingStatus.COMPLETED, BookingStatus.CANCELLED), false);
 });
 
-test("technician schedule writes request a PostgreSQL transaction advisory lock", async () => {
+test("technician schedule writes request a PostgreSQL transaction advisory lock as a supported scalar", async () => {
   let query = "";
   let values: unknown[] = [];
   const tx = {
@@ -97,5 +97,6 @@ test("technician schedule writes request a PostgreSQL transaction advisory lock"
   };
   await lockTechnicianSchedule(tx as never, "technician-123");
   assert.match(query, /pg_advisory_xact_lock/);
+  assert.match(query, /::text\s+AS\s+lock_result/);
   assert.deepEqual(values, ["technician-123"]);
 });

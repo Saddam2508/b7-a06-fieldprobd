@@ -1,101 +1,197 @@
 # FieldProBD
 
-A backend API for a home-service booking platform that connects **customers** with **technicians** (plumbing, electrical, cleaning, painting, and more). Customers can browse services, book technicians, pay online, and leave reviews. Technicians manage their profile, availability, and bookings. Admins moderate users and service categories.
+FieldProBD is a backend API for a home-service booking platform that connects **customers** with **technicians** offering services such as plumbing, electrical work, cleaning, painting, and more.
 
-Built with **Express**, **TypeScript**, and **Prisma ORM** on **PostgreSQL**.
+Customers can browse services, book technicians, make online payments, and leave reviews. Technicians can manage their profiles, availability, and bookings. Administrators can manage users, bookings, and service categories.
+
+Built with **Node.js, Express, TypeScript, Prisma ORM, and PostgreSQL**.
 
 ---
 
 ## Tech Stack
 
-- **Runtime:** Node.js + TypeScript (`tsx` for dev, watch mode)
-- **Framework:** Express
-- **Database:** PostgreSQL
-- **ORM:** Prisma
-- **Auth:** JWT (access token), `bcryptjs` for password hashing
-- **Other:** `cors`, `cookie-parser`, `http-status`
+| Category | Technology |
+|---|---|
+| Runtime | Node.js |
+| Language | TypeScript |
+| Backend Framework | Express.js |
+| Database | PostgreSQL |
+| ORM | Prisma ORM |
+| Authentication | JWT (Access & Refresh Tokens) |
+| Password Hashing | bcryptjs |
+| Payment Gateway | Stripe |
+| Email Service | Nodemailer |
+| PDF Generation | PDFKit |
+| Cache / Session Support | Redis |
+| API Documentation | OpenAPI |
+| Other Libraries | cors, cookie-parser, http-status |
+
+---
+
+## Core Features
+
+- Role-based authentication for Customers, Technicians, and Admins.
+- Customer registration and email verification using OTP.
+- JWT authentication with access and refresh token rotation.
+- Server-side session management and logout functionality.
+- Technician profile and availability management.
+- Public service and technician browsing.
+- Booking management with service-duration-based scheduling.
+- Booking conflict prevention using PostgreSQL advisory locks.
+- Stripe Checkout integration.
+- Secure and idempotent Stripe webhook processing.
+- Automatic payment voucher generation in English PDF format.
+- Email delivery of payment vouchers as attachments.
+- Customer reviews for completed bookings.
+- Admin management of users, bookings, and service categories.
+- Centralized error handling and API documentation.
 
 ---
 
 ## Project Structure
 
+```text
+FieldProBD/
+├── src/
+│   ├── app.ts
+│   ├── server.ts
+│   ├── config/
+│   ├── lib/
+│   │   └── prisma.ts
+│   ├── middlewares/
+│   │   ├── auth.ts
+│   │   ├── globalErrorHandler.ts
+│   │   └── notFound.ts
+│   ├── utils/
+│   │   ├── catchAsync.ts
+│   │   ├── jwt.ts
+│   │   └── sendResponse.ts
+│   └── modules/
+│       ├── user/
+│       ├── auth/
+│       ├── profile/
+│       ├── technician/
+│       ├── technician-panel/
+│       ├── availability/
+│       ├── service-category/
+│       ├── service/
+│       ├── booking/
+│       ├── payment/
+│       ├── review/
+│       └── admin/
+├── prisma/
+│   ├── schema.prisma
+│   ├── enum.prisma
+│   ├── user.prisma
+│   ├── profile.prisma
+│   ├── technician.prisma
+│   ├── service.prisma
+│   ├── booking.prisma
+│   ├── payment.prisma
+│   └── review.prisma
+├── docs/
+│   └── openapi.yaml
+├── .env.example
+├── .gitignore
+├── package.json
+├── tsconfig.json
+└── vercel.json
 ```
-src/
-├── app.ts                     # Express app setup, route mounting
-├── server.ts                  # Server bootstrap
-├── config/                    # Environment config
-├── lib/
-│   └── prisma.ts              # Prisma client singleton
-├── middlewares/
-│   ├── auth.ts                 # JWT verification + role-based guard
-│   ├── globalErrorHandler.ts   # Centralized error handling (Prisma-aware)
-│   └── notFound.ts
-├── utils/
-│   ├── catchAsync.ts
-│   ├── jwt.ts
-│   └── sendResponse.ts
-└── modules/
-    ├── user/                   # User registration, own profile
-    ├── auth/                   # Login, /me
-    ├── profile/                 # Profile CRUD
-    ├── technician/               # TechnicianProfile CRUD (admin/public)
-    ├── technician-panel/         # Technician self-service (profile/availability/bookings)
-    ├── availability/             # Availability slots (nested under technicians)
-    ├── service-category/         # Service categories
-    ├── service/                  # Services offered by technicians
-    ├── booking/                  # Bookings between customers & technicians
-    ├── payment/                  # Payment records (Stripe / SSLCommerz)
-    ├── review/                   # Customer reviews for technicians
-    └── admin/                    # Admin: user & booking moderation
 
-prisma/
-├── schema.prisma
-├── enum.prisma
-├── user.prisma
-├── profile.prisma
-├── technician.prisma
-├── service.prisma
-├── booking.prisma
-├── payment.prisma
-└── review.prisma
-```
+Each feature module generally follows this structure:
 
-Each module follows the same pattern: `*.interface.ts` (types) → `*.service.ts` (Prisma queries) → `*.controller.ts` (request/response) → `*.route.ts` (Express router).
+- `*.interface.ts` — TypeScript interfaces and types.
+- `*.service.ts` — Business logic and database operations.
+- `*.controller.ts` — Request and response handling.
+- `*.route.ts` — Express route definitions.
 
 ---
 
-## Database Schema (overview)
+## Database Schema Overview
 
-| Model               | Purpose                                                                                                                    |
-| ------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `User`              | Account info, hashed password, `role` (`CUSTOMER` / `TECHNICIAN` / `ADMIN`), `activeStatus` (`BAN` / `UNBAN`)              |
-| `Profile`           | Optional bio/photo, 1-1 with `User`                                                                                        |
-| `TechnicianProfile` | Skills, experience, hourly rate, location, average rating — 1-1 with `User`                                                |
-| `Availability`      | Weekly time slots per technician                                                                                           |
-| `ServiceCategory`   | Service types (Plumbing, Electrical, etc.)                                                                                 |
-| `Service`           | A specific service offered by a technician, under a category                                                               |
-| `Booking`           | A customer's booking of a technician for a service, with a status lifecycle                                                |
-| `Payment`           | Payment record tied to a booking (`method`: `STRIPE` / `SSLCOMMERZ`, `status`: `PENDING` / `PAID` / `FAILED` / `REFUNDED`) |
-| `Review`            | Customer's rating + comment for a technician, tied to a completed booking                                                  |
+| Model | Purpose |
+|---|---|
+| `User` | Account information, hashed password, role, and account status |
+| `Profile` | Optional user bio and profile photo |
+| `TechnicianProfile` | Technician skills, experience, hourly rate, location, and average rating |
+| `Availability` | Weekly availability slots for technicians |
+| `ServiceCategory` | Service categories such as Plumbing and Electrical |
+| `Service` | Services offered by technicians under specific categories |
+| `Booking` | Booking records between customers and technicians |
+| `Payment` | Payment information associated with bookings |
+| `Review` | Customer rating and comments for technicians |
 
-**Booking status flow:** `PENDING → ACCEPTED / DECLINED → IN_PROGRESS → COMPLETED` (or `CANCELLED` at any point).
+### User Roles
+
+- `CUSTOMER`
+- `TECHNICIAN`
+- `ADMIN`
+
+### Account Status
+
+- `UNBAN`
+- `BAN`
+
+### Booking Status Flow
+
+```text
+PENDING
+   |
+   ├── ACCEPTED
+   |      |
+   |      └── IN_PROGRESS
+   |                 |
+   |                 └── COMPLETED
+   |
+   └── DECLINED
+
+CANCELLED (permitted cancellation flow)
+```
 
 ---
 
 ## Getting Started
 
-### 1. Install dependencies
+### Prerequisites
+
+Make sure you have the following installed:
+
+- Node.js
+- npm
+- PostgreSQL
+- Redis
+
+### 1. Clone the Repository
+
+```bash
+git clone https://github.com/Saddam2508/b7-a06-fieldprobd.git
+cd b7-a06-fieldprobd
+```
+
+### 2. Install Dependencies
 
 ```bash
 npm install
 ```
 
-### 2. Environment variables
+### 3. Configure Environment Variables
 
-Copy `.env.example` to `.env` and fill in the required values:
+Create a local `.env` file by copying `.env.example`.
+
+```bash
+cp .env.example .env
+```
+
+On Windows CMD:
+
+```cmd
+copy .env.example .env
+```
+
+Configure the required environment variables in `.env`:
 
 ```env
-DATABASE_URL="postgresql://<user>:<password>@<host>:5432/<database>?sslmode=require"
+DATABASE_URL="postgresql://USER:PASSWORD@HOST:5432/DATABASE?sslmode=require"
 
 PORT=5000
 NODE_ENV=development
@@ -104,17 +200,20 @@ CORS_ORIGINS="http://localhost:3000"
 
 BCRYPT_SALT_ROUNDS=12
 
-JWT_ACCESS_SECRET="replace-with-a-random-secret-at-least-16-characters"
-JWT_REFRESH_SECRET="replace-with-another-random-secret-at-least-16-characters"
+JWT_ACCESS_SECRET="replace-with-a-secure-random-secret"
+JWT_REFRESH_SECRET="replace-with-another-secure-random-secret"
 JWT_ACCESS_EXPIRES_IN=1d
 JWT_REFRESH_EXPIRES_IN=7d
+
+OTP_SECRET="replace-with-a-secure-random-secret"
+
+REDIS_URL="redis://localhost:6379"
 
 STRIPE_WEBHOOK_SECRET="whsec_replace_me"
 STRIPE_PUBLISHABLE_KEY="pk_test_replace_me"
 STRIPE_SECRET_KEY="sk_test_replace_me"
 STRIPE_PRICE_ID="price_replace_me"
-REDIS_URL="redis://localhost:6379"
-OTP_SECRET="replace-with-a-random-otp-hmac-secret-at-least-16-chars"
+
 SMTP_HOST="smtp.example.com"
 SMTP_PORT=587
 SMTP_USER="user@example.com"
@@ -122,26 +221,46 @@ SMTP_PASS="replace-me"
 SMTP_FROM="FieldProBD <user@example.com>"
 ```
 
-The checked-in `.env.example` is the source of truth for the complete variable list. Use unique secrets of at least 16 characters in development; access, refresh and OTP secrets must each be at least 32 characters in production.
+Use the checked-in `.env.example` as the source of truth for the complete environment variable list.
 
-### 3. Generate Prisma Client & run migrations
+**Security requirements:**
+
+- Never commit your actual `.env` file.
+- Use unique, strong secrets.
+- Access, refresh, and OTP secrets must each be at least 32 characters in production.
+- Configure real credentials in your local or deployment environment.
+- Do not expose API keys, database credentials, or passwords in source code or documentation.
+
+### 4. Generate Prisma Client and Apply Migrations
 
 ```bash
 npx prisma migrate deploy
 npx prisma generate
 ```
 
-The Service `duration` column is stored in minutes. Existing services are migrated with `duration = NULL` because their durations are unknown. Review and backfill each legacy service with its actual duration before treating it as bookable; booking requests for a service with a null duration return a conflict. No duration is guessed automatically.
+The Service `duration` column is stored in minutes.
 
-### 4. Start the dev server
+Existing services are migrated with `duration = NULL` because their actual durations are unknown. Review and backfill each legacy service with its actual duration before treating it as bookable.
+
+New Service writes require a positive duration between 1 and 1440 minutes. Booking requests for services with a null duration return a conflict. No duration is guessed automatically.
+
+### 5. Run the Development Server
 
 ```bash
 npm run dev
 ```
 
-Server runs at `http://localhost:5000`.
+The server runs at:
 
-### Build and checks
+```text
+http://localhost:5000
+```
+
+---
+
+## Build and Validation
+
+Run the following commands to check the project:
 
 ```bash
 npm run build
@@ -150,115 +269,188 @@ npm test
 npm run openapi:validate
 ```
 
-The test suite uses isolated Prisma mocks by default. PostgreSQL integration coverage runs only when `TEST_DATABASE_URL` points to a disposable database with `test` in its database name. Apply the repository migrations to that test database first, for example in PowerShell:
+### Test Database Configuration
+
+The test suite uses isolated Prisma mocks by default.
+
+PostgreSQL integration tests run only when `TEST_DATABASE_URL` points to a disposable database whose database name contains `test`.
+
+Example for PowerShell:
 
 ```powershell
-$env:TEST_DATABASE_URL = "postgresql://.../fieldprobd_test"
+$env:TEST_DATABASE_URL = "postgresql://USER:PASSWORD@HOST:5432/fieldprobd_test"
 $env:DATABASE_URL = $env:TEST_DATABASE_URL
+
 npx prisma migrate deploy
 npm test
 ```
 
-The test bootstrap rejects a `TEST_DATABASE_URL` whose database name does not contain `test`; the regular `.env` database is never used for integration writes when a dedicated test URL is provided.
-
-### API reference
-
-New clients should use `/api/v1`; `/api` remains a compatibility alias. Login and refresh set HttpOnly `accessToken` and `refreshToken` cookies and return an authentication result without putting JWTs in JSON. Refresh tokens rotate on every refresh and are bound to a server-side session; logout revokes the current session and password reset revokes all sessions for that user. Access tokens sent as `Authorization: Bearer <token>` remain supported and are checked against the same session. Existing refresh tokens issued before the session migration have no session record and require a fresh login after deployment. Browser clients should send requests with credentials enabled. The complete OpenAPI document is in [`docs/openapi.yaml`](docs/openapi.yaml).
-
-Expired sessions are rejected immediately. Existing access tokens issued before this session migration do not contain a session ID and require one fresh login after deployment. The server periodically removes sessions after they have been expired or revoked for 30 days; this cleanup is best-effort and should be moved to a durable scheduled worker when using a serverless deployment.
-
-Booking timestamps must be ISO 8601 values with an explicit timezone. Availability is interpreted in UTC, and responses include `endAt` calculated from the selected Service duration. Booking conflicts use HTTP 409.
-
-### Deployment configuration
-
-The repository contains a Vercel Node deployment configuration in `vercel.json`. Set validated environment variables in the deployment environment, apply database migrations, and build the app before deployment. Deployment has not been performed or verified as part of this change.
+The test bootstrap rejects a `TEST_DATABASE_URL` whose database name does not contain `test`. When a dedicated test URL is provided, the regular `.env` database is not used for integration writes.
 
 ---
 
-## Authentication
+## Authentication and Session Management
 
-Most endpoints require a JWT sent as either:
+Most protected endpoints accept JWT authentication through either:
 
-- `Authorization: Bearer <token>` header, or
-- an `accessToken` cookie
+```http
+Authorization: Bearer <token>
+```
 
-Roles: `CUSTOMER`, `TECHNICIAN`, `ADMIN`. Endpoints are protected with role-based guards (`auth(Role.ADMIN)`, etc.) — see the table below for which role each endpoint expects.
+or an HttpOnly cookie:
+
+```text
+accessToken
+```
+
+### Authentication Features
+
+- Login and refresh set HttpOnly `accessToken` and `refreshToken` cookies.
+- JWTs are not returned in the JSON response.
+- Refresh tokens rotate on every refresh.
+- Refresh tokens are bound to server-side sessions.
+- Logout revokes the current session.
+- Password reset revokes all sessions belonging to that user.
+- Bearer access tokens are supported and checked against the same session.
+- Expired sessions are rejected immediately.
+- Browser clients should send requests with credentials enabled.
+
+Existing refresh tokens issued before the session migration have no session record and require a fresh login after deployment.
+
+Existing access tokens issued before this migration do not contain a session ID and also require one fresh login.
+
+The server periodically removes sessions after they have been expired or revoked for 30 days. This cleanup is best-effort and should be moved to a durable scheduled worker when using a serverless deployment.
 
 ---
 
-## API Endpoints
+## API Reference
+
+New clients should use the `/api/v1` API prefix. The `/api` prefix remains available as a compatibility alias.
+
+Complete API documentation:
+
+[`docs/openapi.yaml`](docs/openapi.yaml)
 
 ### Authentication
 
-| Method | Endpoint             | Auth | Description                                                     |
-| ------ | -------------------- | ---- | --------------------------------------------------------------- |
-| POST   | `/api/v1/auth/register` | —    | Register a customer or technician |
-| POST   | `/api/v1/auth/login`    | —    | Login and set HttpOnly JWT cookies |
-| POST   | `/api/v1/auth/logout`   | Any authenticated user | Clear access and refresh cookies |
-| POST   | `/api/v1/auth/verify-email` | — | Verify email with OTP |
-| GET    | `/api/v1/auth/me`       | Any  | Get current authenticated user |
+| Method | Endpoint | Authentication | Description |
+|---|---|---|---|
+| POST | `/api/v1/auth/register` | Public | Register a customer or technician |
+| POST | `/api/v1/auth/login` | Public | Login and set authentication cookies |
+| POST | `/api/v1/auth/logout` | Authenticated | Clear authentication cookies and revoke current session |
+| POST | `/api/v1/auth/verify-email` | Public | Verify email using OTP |
+| GET | `/api/v1/auth/me` | Authenticated | Get current authenticated user |
 
-### Services & Technicians (Public)
+### Services and Technicians
 
-| Method | Endpoint               | Auth | Description                                                             |
-| ------ | ---------------------- | ---- | ----------------------------------------------------------------------- |
-| GET    | `/api/v1/services`        | —    | Get all services. Filters: `type` (category name), `location`, `rating` |
-| GET    | `/api/v1/technicians`     | —    | Get all technician profiles                                             |
-| GET    | `/api/v1/technicians/:id` | —    | Get technician profile with reviews                                     |
-| GET    | `/api/v1/categories`      | —    | Get all service categories                                              |
+| Method | Endpoint | Authentication | Description |
+|---|---|---|---|
+| GET | `/api/v1/services` | Public | Get services with filters |
+| GET | `/api/v1/technicians` | Public | Get technician profiles |
+| GET | `/api/v1/technicians/:id` | Public | Get technician profile with reviews |
+| GET | `/api/v1/categories` | Public | Get service categories |
+
+Service filters include:
+
+- `type` — Category name
+- `location` — Service location
+- `rating` — Rating filter
 
 ### Bookings
 
-| Method | Endpoint            | Auth     | Description                                                |
-| ------ | ------------------- | -------- | ---------------------------------------------------------- |
-| POST   | `/api/v1/bookings`     | Customer | Create new booking                                         |
-| GET    | `/api/v1/bookings`     | Any      | Get bookings (filterable by `customerId` / `technicianId`) |
-| GET    | `/api/v1/bookings/:id` | Any      | Get booking details                                        |
+| Method | Endpoint | Authentication | Description |
+|---|---|---|---|
+| POST | `/api/v1/bookings` | Customer | Create a booking |
+| GET | `/api/v1/bookings` | Authenticated | Get bookings, filterable by customer or technician |
+| GET | `/api/v1/bookings/:id` | Authenticated | Get booking details |
 
-### Payments (Stripe)
+### Payments
 
-| Method | Endpoint                | Auth                 | Description                                             |
-| ------ | ----------------------- | -------------------- | ------------------------------------------------------- |
-| POST   | `/api/v1/payments/checkout/:bookingId` | Customer | Create Stripe Checkout for a completed booking |
-| POST   | `/api/v1/payments/webhook` | Stripe | Verify and process signed webhook events |
-| GET    | `/api/v1/payments` | Authenticated | Get the caller's payment history |
-| GET    | `/api/v1/payments/:id` | Authenticated | Get an owned payment or Admin payment |
+| Method | Endpoint | Authentication | Description |
+|---|---|---|---|
+| POST | `/api/v1/payments/checkout/:bookingId` | Customer | Create Stripe Checkout for a completed booking |
+| POST | `/api/v1/payments/webhook` | Stripe | Verify and process signed webhook events |
+| GET | `/api/v1/payments` | Authenticated | Get the caller's payment history |
+| GET | `/api/v1/payments/:id` | Authenticated | Get an owned payment or an Admin payment |
 
-Stripe Checkout sessions are verified through signed, idempotent webhooks. Successful payments generate an English PDF voucher and email it as an attachment; failed delivery attempts are retried by a server worker. Refund behavior is not implemented pending an approved refund policy. SSLCommerz is not configured.
+### Payment Processing
 
-### Technician Management (self-service)
+- Stripe Checkout is used for payment initiation.
+- Signed Stripe webhook events are verified before processing.
+- Webhook processing is idempotent.
+- Successful payments generate an English PDF payment voucher using PDFKit.
+- The generated voucher is emailed to the customer as an attachment using Nodemailer.
+- Failed email delivery attempts are retried by a server worker.
+- Refund behavior is not implemented pending an approved refund policy.
+- SSLCommerz is not configured.
 
-| Method | Endpoint                       | Auth       | Description                                           |
-| ------ | ------------------------------ | ---------- | ----------------------------------------------------- |
-| PUT    | `/api/v1/technician-panel/profile` | Technician | Update own technician profile |
-| PUT    | `/api/v1/technician-panel/availability` | Technician | Replace own availability slots |
-| GET    | `/api/v1/technician-panel/bookings` | Technician | Get own paginated bookings |
-| PATCH  | `/api/v1/technician-panel/bookings/:id` | Technician | Apply a permitted status transition |
-  
+### Technician Management
+
+| Method | Endpoint | Authentication | Description |
+|---|---|---|---|
+| PUT | `/api/v1/technician-panel/profile` | Technician | Update own technician profile |
+| PUT | `/api/v1/technician-panel/availability` | Technician | Replace own availability slots |
+| GET | `/api/v1/technician-panel/bookings` | Technician | Get own paginated bookings |
+| PATCH | `/api/v1/technician-panel/bookings/:id` | Technician | Apply a permitted booking status transition |
+
 ### Reviews
 
-| Method | Endpoint       | Auth     | Description                           |
-| ------ | -------------- | -------- | ------------------------------------- |
-| POST   | `/api/v1/reviews` | Customer | Create review for a completed booking |
+| Method | Endpoint | Authentication | Description |
+|---|---|---|---|
+| POST | `/api/v1/reviews` | Customer | Create a review for a completed booking |
 
 ### Admin
 
-| Method | Endpoint                | Auth  | Description                          |
-| ------ | ----------------------- | ----- | ------------------------------------ |
-| GET    | `/api/v1/admin/users`      | Admin | Get all users                        |
-| PATCH  | `/api/v1/admin/users/:id`  | Admin | Update user status (`BAN` / `UNBAN`) |
-| GET    | `/api/v1/admin/bookings`   | Admin | Get all bookings                     |
-| GET    | `/api/v1/admin/categories` | Admin | Get all categories                   |
-| POST   | `/api/v1/admin/categories` | Admin | Create new service category          |
+| Method | Endpoint | Authentication | Description |
+|---|---|---|---|
+| GET | `/api/v1/admin/users` | Admin | Get all users |
+| PATCH | `/api/v1/admin/users/:id` | Admin | Update user status (`BAN` / `UNBAN`) |
+| GET | `/api/v1/admin/bookings` | Admin | Get all bookings |
+| GET | `/api/v1/admin/categories` | Admin | Get all service categories |
+| POST | `/api/v1/admin/categories` | Admin | Create a service category |
 
 ---
 
-## Operational notes
+## Booking and Availability Rules
 
-- Existing Service rows retain a `NULL` duration until an operator backfills their actual minutes. New Service writes require a positive duration from 1 to 1440 minutes.
-- Prisma migrations are tracked in `prisma/migrations`; apply pending migrations with `npx prisma migrate deploy` before running the updated server.
-- Booking timestamps must include a timezone, and weekly availability is interpreted in UTC.
-- Refunds require a separately approved policy and are not implemented.
+- Booking timestamps must be ISO 8601 values with an explicit timezone.
+- Weekly availability is interpreted in UTC.
+- Service duration is stored in minutes.
+- Booking responses include `endAt`, calculated from the selected Service duration.
+- Booking conflicts return HTTP `409 Conflict`.
+- PostgreSQL advisory locks are used to help prevent concurrent booking conflicts.
+- Existing Service rows with `NULL` duration must be backfilled with their actual duration before booking.
+
+---
+
+## Deployment Configuration
+
+The repository includes a Vercel Node deployment configuration in `vercel.json`.
+
+Before deployment:
+
+1. Configure and validate all required environment variables.
+2. Configure the production PostgreSQL database.
+3. Configure Redis and external service credentials.
+4. Apply pending Prisma migrations.
+5. Build the application.
+6. Verify the deployment and its runtime configuration.
+
+**Deployment has not been performed or verified as part of this project documentation update.**
+
+For serverless deployment, session cleanup and payment voucher email retry processing should be evaluated for durable background execution.
+
+---
+
+## Important Operational Notes
+
+- Apply pending Prisma migrations before running the updated server.
+- Never commit `.env` or other files containing real credentials.
+- Keep `.env.example` updated when adding or changing environment variables.
+- Existing Service records with unknown duration require manual backfilling.
+- Refund processing is not implemented.
+- SSLCommerz is not configured.
+- Session cleanup and voucher email retry currently rely on server-side worker behavior.
 
 ---
 

@@ -2,10 +2,11 @@ node_modules/
 /dist/
 /.tmp/
 
-# Environment variables
+# Environment files - NEVER COMMIT
 .env
 .env.*
 !.env.example
+!.env.template
 
 # Prisma
 /generated/prisma
@@ -15,5 +16,3 @@ node_modules/
 
 config.bat
 .vercel
-.env*
-!.env.example

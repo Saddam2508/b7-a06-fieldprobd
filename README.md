@@ -234,7 +234,7 @@ Stripe Checkout sessions are verified through signed, idempotent webhooks. Succe
 | PUT    | `/api/v1/technician-panel/availability` | Technician | Replace own availability slots |
 | GET    | `/api/v1/technician-panel/bookings` | Technician | Get own paginated bookings |
 | PATCH  | `/api/v1/technician-panel/bookings/:id` | Technician | Apply a permitted status transition |
-
+  
 ### Reviews
 
 | Method | Endpoint       | Auth     | Description                           |

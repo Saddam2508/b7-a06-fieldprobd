@@ -2,11 +2,9 @@ node_modules/
 dist/
 .tmp/
 
-# Environment files
-.env
-.env.*
-!.env.example
-!.env.template
+# Environment files - NEVER COMMIT
+.env.example
+.env.template
 
 # Prisma
 /generated/prisma

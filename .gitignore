@@ -1,8 +1,10 @@
 node_modules/
-/dist/
-/.tmp/
+dist/
+.tmp/
 
-# Environment files - NEVER COMMIT
+# Environment files
+.env
+.env.*
 !.env.example
 !.env.template
 
@@ -13,4 +15,3 @@ node_modules/
 .vercel/
 
 config.bat
-.vercel

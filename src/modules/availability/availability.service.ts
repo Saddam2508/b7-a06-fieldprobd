@@ -7,6 +7,7 @@ import {
   validateAvailabilitySlots,
 } from "./schedule.utils";
 import { writeAuditLog } from "../admin/auditLog.service";
+import { TechnicianApplicationStatus } from "../../../generated/prisma/enums";
 
 const createNotFoundError = () =>
   Object.assign(new Error("Availability slot not found"), {
@@ -76,6 +77,11 @@ const createAvailabilityIntoDB = async (
 };
 
 const getAvailabilityForTechnicianFromDB = async (technicianId: string) => {
+  const technician = await prisma.technicianProfile.findFirst({
+    where: { id: technicianId, user: { is: { technicianApplication: { is: { status: TechnicianApplicationStatus.APPROVED } } } } },
+    select: { id: true },
+  });
+  if (!technician) throw Object.assign(new Error("Technician is not available"), { statusCode: 404 });
   const availability = await prisma.availability.findMany({
     where: { technicianId },
   });

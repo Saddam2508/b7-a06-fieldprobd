@@ -735,6 +735,7 @@ const createBookingCheckoutSession = async (
 
     return {
       paymentUrl: session.url,
+      sessionId: session.id,
     };
   } catch (error) {
     console.error("CHECKOUT_SESSION_ERROR:", error);
@@ -808,6 +809,8 @@ const verifyBookingCheckoutSession = async (
   if (session.payment_status !== "paid") {
     return {
       verified: false,
+      status: payment.status,
+      state: payment.status === PaymentStatus.FAILED ? "FAILED" : payment.status === PaymentStatus.CANCELLED ? "CANCELLED" : "PENDING",
       message: "Stripe payment has not been completed yet.",
     };
   }
@@ -815,15 +818,57 @@ const verifyBookingCheckoutSession = async (
   if (payment.status !== PaymentStatus.PAID) {
     return {
       verified: false,
+      status: payment.status,
+      state: "PENDING",
       message: "Payment is awaiting webhook confirmation.",
     };
   }
 
   return {
     verified: true,
+    state: "PAID",
     bookingId: payment.bookingId,
     paymentId: payment.id,
     status: payment.status,
+  };
+};
+
+const cancelBookingCheckoutSession = async (sessionId: string, userId: string) => {
+  if (!sessionId) throw Object.assign(new Error("Stripe Session ID is required"), { statusCode: 400 });
+  const session = await stripe.checkout.sessions.retrieve(sessionId);
+  const paymentId = session.metadata?.paymentId;
+  const bookingId = session.metadata?.bookingId;
+  if (!paymentId || !bookingId || session.metadata?.userId !== userId) {
+    throw Object.assign(new Error("Checkout session does not belong to this customer"), { statusCode: 403 });
+  }
+  const payment = await prisma.payment.findFirst({
+    where: { id: paymentId, bookingId, userId, stripeSessionId: session.id },
+    select: paymentValidationSelect,
+  });
+  if (!payment) throw Object.assign(new Error("Payment record or session mismatch"), { statusCode: 404 });
+  validateStripeSession(session, payment);
+  if (session.payment_status === "paid") {
+    const paid = payment.status === PaymentStatus.PAID;
+    return { cancelled: false, verified: paid, status: payment.status, state: paid ? "PAID" as const : "PENDING" as const, message: paid ? "Payment is confirmed" : "Payment succeeded and is awaiting webhook confirmation" };
+  }
+  if (session.status === "open") await stripe.checkout.sessions.expire(session.id);
+  else if (session.status !== "expired") {
+    throw Object.assign(new Error("Checkout session cannot be cancelled in its current state"), { statusCode: 409 });
+  }
+  const changed = await prisma.payment.updateMany({
+    where: { id: payment.id, bookingId, userId, stripeSessionId: session.id, status: PaymentStatus.PENDING },
+    data: { status: PaymentStatus.CANCELLED },
+  });
+  const current = changed.count
+    ? { status: PaymentStatus.CANCELLED }
+    : await prisma.payment.findUnique({ where: { id: payment.id }, select: { status: true } });
+  if (!current) throw Object.assign(new Error("Payment record not found"), { statusCode: 404 });
+  return {
+    cancelled: current.status === PaymentStatus.CANCELLED,
+    verified: current.status === PaymentStatus.PAID,
+    status: current.status,
+    state: current.status,
+    message: current.status === PaymentStatus.PAID ? "Payment is confirmed" : current.status === PaymentStatus.CANCELLED ? "Checkout was cancelled safely; you can retry" : "Payment status is being confirmed",
   };
 };
 
@@ -838,4 +883,5 @@ export const paymentService = {
   getPaymentByBookingFromDB,
   createBookingCheckoutSession,
   verifyBookingCheckoutSession,
+  cancelBookingCheckoutSession,
 };

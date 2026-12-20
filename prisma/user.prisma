@@ -17,6 +17,9 @@ model User {
 
   // Technician side relation (1-1)
   technicianProfile TechnicianProfile?
+  technicianApplication TechnicianApplication?
+  reviewedTechnicianApplications TechnicianApplication[] @relation("TechnicianApplicationReviewer")
+  technicianApplicationDocuments TechnicianApplicationDocument[]
   payments          Payment[]
   auditLogs         AuditLog[]
   authSessions      AuthSession[]

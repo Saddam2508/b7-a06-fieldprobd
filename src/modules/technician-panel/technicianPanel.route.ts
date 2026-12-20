@@ -8,6 +8,8 @@ import { z } from "zod";
 
 const router = Router();
 
+router.get("/profile", auth(Role.TECHNICIAN), technicianPanelController.getMyTechnicianProfile);
+
 router.put(
   "/profile",
   auth(Role.TECHNICIAN),

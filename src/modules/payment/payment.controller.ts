@@ -62,6 +62,16 @@ const verifyBookingCheckoutSession = catchAsync(
   },
 );
 
+const cancelBookingCheckoutSession = catchAsync(async (req: Request, res: Response) => {
+  const result = await paymentService.cancelBookingCheckoutSession(req.body.session_id, req.user!.id);
+  sendResponse(res, {
+    success: true,
+    statusCode: httpStatus.OK,
+    message: result.message,
+    data: result,
+  });
+});
+
 // Stripe Webhook
 const handleWebhook = catchAsync(
   async (req: Request, res: Response) => {
@@ -179,6 +189,7 @@ const getPaymentByBooking = catchAsync(
 export const paymentController = {
   createBookingCheckoutSession,
   verifyBookingCheckoutSession,
+  cancelBookingCheckoutSession,
   handleWebhook,
   getAllPayments,
   getSinglePayment,

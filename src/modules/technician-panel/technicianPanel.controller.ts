@@ -27,6 +27,11 @@ const updateMyTechnicianProfile = catchAsync(
   },
 );
 
+const getMyTechnicianProfile = catchAsync(async (req: Request, res: Response) => {
+  const profile = await technicianService.getTechnicianProfileByUserIdFromDB(req.user!.id);
+  sendResponse(res, { success: true, statusCode: httpStatus.OK, message: "Technician profile fetched", data: { profile } });
+});
+
 const updateMyAvailability = catchAsync(
   async (req: Request, res: Response, next: NextFunction) => {
     const userId = req.user?.id as string;
@@ -92,6 +97,7 @@ const updateMyBookingStatus = catchAsync(
 
 export const technicianPanelController = {
   updateMyTechnicianProfile,
+  getMyTechnicianProfile,
   updateMyAvailability,
   getMyBookings,
   updateMyBookingStatus,

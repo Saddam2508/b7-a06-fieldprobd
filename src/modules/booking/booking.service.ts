@@ -1,4 +1,4 @@
-import { BookingStatus, Role } from "../../../generated/prisma/enums";
+import { BookingStatus, Role, TechnicianApplicationStatus } from "../../../generated/prisma/enums";
 import { Prisma } from "../../../generated/prisma/client";
 import {
   assertIntervalFitsAvailability,
@@ -118,6 +118,11 @@ const createBookingIntoDB = async (
     });
     if (!service || service.technicianId !== payload.technicianId) {
       throw createNotFoundError();
+    }
+    const technician = await tx.technicianProfile.findUnique({ where: { id: payload.technicianId }, select: { userId: true } });
+    const application = technician ? await tx.technicianApplication.findUnique({ where: { userId: technician.userId }, select: { status: true } }) : null;
+    if (application?.status !== TechnicianApplicationStatus.APPROVED) {
+      throw Object.assign(new Error("Technician credential approval is required to accept bookings"), { statusCode: 403 });
     }
     const duration = getBookableServiceDuration(service.duration);
 
@@ -340,6 +345,14 @@ const updateBookingStatusInDB = async (
   userId: string,
   role: Role,
 ) => {
+  if (role === Role.TECHNICIAN) {
+    const profile = await prisma.technicianProfile.findUnique({ where: { userId }, select: { userId: true } });
+    if (!profile) throw createNotFoundError();
+    const application = await prisma.technicianApplication.findUnique({ where: { userId: profile.userId }, select: { status: true } });
+    if (application?.status !== TechnicianApplicationStatus.APPROVED) {
+      throw Object.assign(new Error("Technician credential approval is required to manage jobs"), { statusCode: 403 });
+    }
+  }
   if (![Role.ADMIN, Role.CUSTOMER, Role.TECHNICIAN].includes(role)) {
     throw Object.assign(new Error("Forbidden"), { statusCode: 403 });
   }

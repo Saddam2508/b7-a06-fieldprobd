@@ -1,0 +1,37 @@
+model TechnicianApplication {
+  id                 String                        @id @default(uuid())
+  userId             String                        @unique
+  user               User                          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  credentialType     String                        @db.VarChar(120)
+  credentialNumber   String?                       @db.VarChar(255)
+  issuingAuthority   String?                       @db.VarChar(255)
+  notes              String?                       @db.VarChar(5000)
+  status             TechnicianApplicationStatus   @default(PENDING)
+  rejectionReason    String?                       @db.VarChar(5000)
+  reviewerId         String?
+  reviewer           User?                         @relation("TechnicianApplicationReviewer", fields: [reviewerId], references: [id], onDelete: SetNull)
+  submittedAt        DateTime                      @default(now())
+  reviewedAt         DateTime?
+  documents          TechnicianApplicationDocument[]
+  createdAt          DateTime                      @default(now())
+  updatedAt          DateTime                      @updatedAt
+
+  @@index([status, submittedAt])
+  @@map("technician_applications")
+}
+
+model TechnicianApplicationDocument {
+  id             String                  @id @default(uuid())
+  ownerId        String
+  owner          User                    @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  applicationId String?
+  application   TechnicianApplication?  @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  fileName       String                  @db.VarChar(255)
+  mediaType      String                  @db.VarChar(100)
+  byteSize       Int
+  content        Bytes
+  createdAt      DateTime                @default(now())
+
+  @@index([ownerId, applicationId])
+  @@map("technician_application_documents")
+}

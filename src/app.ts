@@ -19,6 +19,8 @@ import { paymentRoutes } from "./modules/payment/payment.route";
 import { reviewRoutes } from "./modules/review/review.route";
 import { adminRoutes } from "./modules/admin/admin.route";
 import { technicianPanelRoutes } from "./modules/technician-panel/technicianPanel.route";
+import { customerPanelRoutes } from "./modules/customer-panel/customerPanel.route";
+import { technicianApplicationRoutes } from "./modules/technician-application/technicianApplication.route";
 
 const app: Application = express();
 const apiRouter = Router();
@@ -60,6 +62,8 @@ apiRouter.use("/payments", paymentRoutes);
 apiRouter.use("/reviews", reviewRoutes);
 apiRouter.use("/admin", adminRoutes);
 apiRouter.use("/technician-panel", technicianPanelRoutes);
+apiRouter.use("/customer-panel", customerPanelRoutes);
+apiRouter.use(technicianApplicationRoutes);
 
 // Keep the legacy prefix working while exposing the versioned API.
 app.use("/api/v1", apiRouter);

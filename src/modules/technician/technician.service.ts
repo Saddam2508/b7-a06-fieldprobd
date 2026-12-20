@@ -1,4 +1,4 @@
-import { BookingStatus, PaymentStatus } from "../../../generated/prisma/enums";
+import { BookingStatus, PaymentStatus, TechnicianApplicationStatus } from "../../../generated/prisma/enums";
 import { prisma } from "../../lib/prisma";
 import {
   TCreateTechnicianProfile,
@@ -10,6 +10,7 @@ import {
   lockTechnicianSchedule,
   validateAvailabilitySlots,
 } from "../availability/schedule.utils";
+import { getBookableServiceDuration } from "../booking/service-duration.utils";
 
 const createNotFoundError = () =>
   Object.assign(new Error("Technician profile not found"), {
@@ -92,6 +93,7 @@ const getAllTechnicianProfilesFromDB = async (filters: {
   const where = {
     ...(filters.location && { location: { contains: filters.location, mode: "insensitive" as const } }),
     ...(filters.rating !== undefined && { avgRating: { gte: filters.rating } }),
+    user: { is: { technicianApplication: { is: { status: TechnicianApplicationStatus.APPROVED } } } },
     ...(filters.search && { OR: [
       { location: { contains: filters.search, mode: "insensitive" as const } },
       { skills: { has: filters.search } },
@@ -130,7 +132,7 @@ const getAllTechnicianProfilesFromDB = async (filters: {
 
 const getSingleTechnicianProfileFromDB = async (id: string) => {
   const technician = await prisma.technicianProfile.findUnique({
-    where: { id },
+      where: { id, user: { is: { technicianApplication: { is: { status: TechnicianApplicationStatus.APPROVED } } } } },
     include: {
       user: {
         select: {
@@ -149,6 +151,52 @@ const getSingleTechnicianProfileFromDB = async (id: string) => {
   }
 
   return technician;
+};
+
+const getAvailableSlotsFromDB = async (technicianId: string, serviceId: string, fromValue?: string, toValue?: string) => {
+  const from = fromValue ? new Date(fromValue) : new Date();
+  const to = toValue ? new Date(toValue) : new Date(from.getTime() + 14 * 24 * 60 * 60 * 1000);
+  if (!Number.isFinite(from.getTime()) || !Number.isFinite(to.getTime()) || to <= from || to.getTime() - from.getTime() > 31 * 24 * 60 * 60 * 1000) {
+    throw Object.assign(new Error("The availability range must be valid and no longer than 31 days"), { statusCode: 400 });
+  }
+  const [technician, service] = await Promise.all([
+    prisma.technicianProfile.findFirst({
+      where: { id: technicianId, user: { is: { technicianApplication: { is: { status: TechnicianApplicationStatus.APPROVED } } } } },
+      include: { availability: true },
+    }),
+    prisma.service.findFirst({ where: { id: serviceId, technicianId, deletedAt: null }, select: { duration: true } }),
+  ]);
+  if (!technician || !service) throw Object.assign(new Error("Approved technician service not found"), { statusCode: 404 });
+  const duration = getBookableServiceDuration(service.duration);
+  const bookings = await prisma.booking.findMany({
+    where: { technicianId, status: { in: [BookingStatus.PENDING, BookingStatus.ACCEPTED, BookingStatus.IN_PROGRESS] }, scheduledAt: { lt: to } },
+    include: { service: { select: { duration: true } } },
+  });
+  const result: Array<{ startAt: string; endAt: string }> = [];
+  const firstDay = Date.UTC(from.getUTCFullYear(), from.getUTCMonth(), from.getUTCDate());
+  const lastDay = Date.UTC(to.getUTCFullYear(), to.getUTCMonth(), to.getUTCDate());
+  for (let dayStart = firstDay; dayStart <= lastDay; dayStart += 86_400_000) {
+    const dayOfWeek = new Date(dayStart).getUTCDay();
+    const daySlots = technician.availability.filter((slot) => slot.dayOfWeek === dayOfWeek);
+    for (const slot of daySlots) {
+      const [startHour, startMinute] = slot.startTime.split(":").map(Number);
+      const [endHour, endMinute] = slot.endTime.split(":").map(Number);
+      const slotStart = startHour! * 60 + startMinute!;
+      const slotEnd = endHour! * 60 + endMinute!;
+      for (let minute = slotStart; minute + duration <= slotEnd; minute += 15) {
+        const startAt = new Date(dayStart + minute * 60_000);
+        const endAt = new Date(startAt.getTime() + duration * 60_000);
+        if (startAt < from || startAt <= new Date() || startAt >= to) continue;
+        const collision = bookings.some((booking) => {
+          if (!booking.service.duration) return true;
+          const bookingEnd = booking.scheduledAt.getTime() + booking.service.duration * 60_000;
+          return startAt.getTime() < bookingEnd && booking.scheduledAt.getTime() < endAt.getTime();
+        });
+        if (!collision) result.push({ startAt: startAt.toISOString(), endAt: endAt.toISOString() });
+      }
+    }
+  }
+  return result;
 };
 
 // ============================================
@@ -424,6 +472,7 @@ export const technicianService = {
   createTechnicianProfileIntoDB,
   getAllTechnicianProfilesFromDB,
   getSingleTechnicianProfileFromDB,
+  getAvailableSlotsFromDB,
   getTechnicianProfileByUserIdFromDB,
   updateTechnicianProfileByUserIdInDB,
   updateTechnicianProfileInDB,

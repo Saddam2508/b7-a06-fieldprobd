@@ -25,6 +25,7 @@ after(async () => { await prisma.$disconnect(); });
 
 const mockMethod = overrideMethod;
 
+
 test("registration normalizes email, hashes password, and starts email OTP verification", async (t) => {
   let createArgs: any;
   const createdUser = {

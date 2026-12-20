@@ -22,12 +22,19 @@ enum PaymentStatus {
   PENDING
   PAID
   FAILED
+  CANCELLED
   REFUNDED
 }
 
 enum PaymentMethod {
   STRIPE
   SSLCOMMERZ
+}
+
+enum TechnicianApplicationStatus {
+  PENDING
+  APPROVED
+  REJECTED
 }
 
 enum WeekDay {

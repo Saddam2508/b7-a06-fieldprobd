@@ -1,5 +1,6 @@
 import { prisma } from "../../lib/prisma";
-import { Role } from "../../../generated/prisma/enums";
+import { Role, TechnicianApplicationStatus } from "../../../generated/prisma/enums";
+import { technicianApplicationService } from "../technician-application/technicianApplication.service";
 import {
   TCreateService,
   TServiceFilters,
@@ -27,6 +28,8 @@ const getServiceAccessWhere = async (
     throw Object.assign(new Error("Forbidden"), { statusCode: 403 });
   }
 
+  await technicianApplicationService.assertTechnicianApproved(userId);
+
   const technicianProfile = await prisma.technicianProfile.findUnique({
     where: { userId },
     select: { id: true },
@@ -40,6 +43,7 @@ const getServiceAccessWhere = async (
 };
 
 const createServiceIntoDB = async (userId: string, payload: TCreateService) => {
+  await technicianApplicationService.assertTechnicianApproved(userId);
   if (!Number.isInteger(payload.duration) || payload.duration <= 0 || payload.duration > 1440) {
     throw Object.assign(new Error("Service duration must be a positive whole number of minutes, up to 1440"), { statusCode: 400 });
   }
@@ -82,6 +86,7 @@ const getAllServicesFromDB = async (filters: TServiceFilters) => {
       ] }] }),
     ...(type && { category: { name: { equals: type, mode: "insensitive" as const } } }),
     technician: {
+      user: { is: { technicianApplication: { is: { status: TechnicianApplicationStatus.APPROVED } } } },
       ...(location && { location: { contains: location, mode: "insensitive" as const } }),
       ...(minRating !== undefined && { avgRating: { gte: minRating } }),
       },
@@ -134,7 +139,7 @@ const getMyServicesFromDB = async (userId: string, page = 1, limit = 20) => {
 
 const getSingleServiceFromDB = async (id: string) => {
   const service = await prisma.service.findUnique({
-    where: { id, deletedAt: null },
+    where: { id, deletedAt: null, technician: { is: { user: { is: { technicianApplication: { is: { status: TechnicianApplicationStatus.APPROVED } } } } } } },
     include: { technician: true, category: true },
   });
 

@@ -79,6 +79,11 @@ export const technicianListQuerySchema = paginationQuerySchema.extend({
   sortBy: z.enum(["createdAt", "avgRating", "hourlyRate"]).optional(),
   sortOrder: z.enum(["asc", "desc"]).optional(),
 });
+export const availabilitySlotsQuerySchema = z.object({
+  serviceId: z.string().min(1),
+  from: isoTimestamp.optional(),
+  to: isoTimestamp.optional(),
+});
 export const adminUserQuerySchema = paginationQuerySchema.extend({
   search: z.string().trim().max(255).optional(),
   role: z.nativeEnum(Role).optional(),
@@ -102,6 +107,20 @@ export const reviewCreateSchema = z.object({
 export const reviewUpdateSchema = z.object({
   rating: z.number().int().min(1).max(5).optional(), comment: z.string().max(5000).optional(),
 }).refine((value) => Object.keys(value).length > 0);
+export const technicianApplicationSchema = z.object({
+  credentialType: z.string().trim().min(2).max(120),
+  credentialNumber: z.string().trim().max(255).optional(),
+  issuingAuthority: z.string().trim().max(255).optional(),
+  notes: z.string().trim().max(5000).optional(),
+  documentIds: z.array(z.string().min(1)).min(1).max(10),
+});
+export const technicianApplicationQuerySchema = paginationQuerySchema.extend({
+  status: z.enum(["PENDING", "APPROVED", "REJECTED"]).optional(),
+});
+export const technicianApplicationDecisionSchema = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("APPROVED") }),
+  z.object({ status: z.literal("REJECTED"), rejectionReason: z.string().trim().min(1).max(5000) }),
+]);
 const technicianAvailability = z.array(z.object({
   id: z.string().optional(), dayOfWeek: z.number().int().min(0).max(6),
   startTime: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/),

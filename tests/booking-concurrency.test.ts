@@ -32,6 +32,8 @@ test("simultaneous requests for one technician and interval create only one book
       service: {
         findFirst: async () => ({ id: "service-1", technicianId: "tech-1", duration: 30 }),
       },
+      technicianProfile: { findUnique: async () => ({ userId: "tech-user-1" }) },
+      technicianApplication: { findUnique: async () => ({ status: "APPROVED" }) },
       availability: { findMany: async () => slots },
       booking: {
         findMany: async () => bookings.filter((booking) =>

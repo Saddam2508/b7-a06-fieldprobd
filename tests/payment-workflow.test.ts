@@ -81,6 +81,63 @@ test("successful Stripe event synchronizes pending payment to PAID", async (t) =
   assert.equal(payment.status, PaymentStatus.PENDING); // input fixture is not mutated
 });
 
+test("Stripe return verification stays pending until the webhook updates the database", async (t) => {
+  const session = {
+    id: "cs_pending", mode: "payment", payment_status: "paid", status: "complete",
+    amount_total: 150000, currency: "bdt", customer: "cus_1",
+    metadata: { paymentId: "payment-pending", bookingId: "booking-1", userId: "user-1" },
+  } as any;
+  mockMethod(t, stripe.checkout.sessions, "retrieve", async () => session);
+  mockMethod(t, prisma.payment, "findFirst", async () => ({
+    id: "payment-pending", bookingId: "booking-1", stripeSessionId: session.id,
+    stripeCustomerId: "cus_1", amount: 1500, currency: "bdt", status: PaymentStatus.PENDING,
+  }));
+  const result = await paymentService.verifyBookingCheckoutSession(session.id, "user-1");
+  assert.equal(result.verified, false);
+  assert.equal(result.status, PaymentStatus.PENDING);
+  assert.equal(result.state, "PENDING");
+});
+
+test("checkout cancellation expires an unpaid Stripe session before marking payment cancelled", async (t) => {
+  const session = {
+    id: "cs_cancel", mode: "payment", payment_status: "unpaid", status: "open",
+    amount_total: 150000, currency: "bdt", customer: "cus_1",
+    metadata: { paymentId: "payment-cancel", bookingId: "booking-1", userId: "user-1" },
+  } as any;
+  let expired = false;
+  let update: any;
+  mockMethod(t, stripe.checkout.sessions, "retrieve", async () => session);
+  mockMethod(t, stripe.checkout.sessions, "expire", async () => { expired = true; return { ...session, status: "expired" } as any; });
+  mockMethod(t, prisma.payment, "findFirst", async () => ({
+    id: "payment-cancel", bookingId: "booking-1", stripeSessionId: session.id,
+    stripeCustomerId: "cus_1", amount: 1500, currency: "bdt", status: PaymentStatus.PENDING,
+  }));
+  mockMethod(t, prisma.payment, "updateMany", async (args: any) => { update = args; return { count: 1 }; });
+  const result = await paymentService.cancelBookingCheckoutSession(session.id, "user-1");
+  assert.equal(expired, true);
+  assert.equal(update.data.status, PaymentStatus.CANCELLED);
+  assert.equal(result.state, PaymentStatus.CANCELLED);
+});
+
+test("checkout cancellation never expires or cancels a Stripe-paid session awaiting webhook", async (t) => {
+  const session = {
+    id: "cs_paid_waiting", mode: "payment", payment_status: "paid", status: "complete",
+    amount_total: 150000, currency: "bdt", customer: "cus_1",
+    metadata: { paymentId: "payment-waiting", bookingId: "booking-1", userId: "user-1" },
+  } as any;
+  let expired = false;
+  mockMethod(t, stripe.checkout.sessions, "retrieve", async () => session);
+  mockMethod(t, stripe.checkout.sessions, "expire", async () => { expired = true; return session; });
+  mockMethod(t, prisma.payment, "findFirst", async () => ({
+    id: "payment-waiting", bookingId: "booking-1", stripeSessionId: session.id,
+    stripeCustomerId: "cus_1", amount: 1500, currency: "bdt", status: PaymentStatus.PENDING,
+  }));
+  const result = await paymentService.cancelBookingCheckoutSession(session.id, "user-1");
+  assert.equal(expired, false);
+  assert.equal(result.verified, false);
+  assert.equal(result.state, "PENDING");
+});
+
 test("voucher PDF generation emits a PDF document", async () => {
   const pdf = await createPaymentVoucherPdf(voucherData);
   assert.ok(pdf.byteLength > 500);

@@ -62,6 +62,18 @@ const getSingleTechnicianProfile = catchAsync(
   },
 );
 
+const getAvailableSlots = catchAsync(async (req: Request, res: Response) => {
+  const { id } = req.params;
+  const { serviceId, from, to } = req.query;
+  const slots = await technicianService.getAvailableSlotsFromDB(
+    id as string,
+    serviceId as string,
+    typeof from === "string" ? from : undefined,
+    typeof to === "string" ? to : undefined,
+  );
+  sendResponse(res, { success: true, statusCode: httpStatus.OK, message: "Available booking slots fetched", data: { slots } });
+});
+
 const updateTechnicianProfile = catchAsync(
   async (req: Request, res: Response, next: NextFunction) => {
     const { id } = req.params;
@@ -122,6 +134,7 @@ export const technicianController = {
   createTechnicianProfile,
   getAllTechnicianProfiles,
   getSingleTechnicianProfile,
+  getAvailableSlots,
   updateTechnicianProfile,
   deleteTechnicianProfile,
   getTechnicianDashboardStats,

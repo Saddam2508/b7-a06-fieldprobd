@@ -11,6 +11,8 @@ router.post("/", auth(Role.CUSTOMER), validateRequest({ body: reviewCreateSchema
 
 router.get("/", validateRequest({ query: reviewListQuerySchema }), reviewController.getAllReviews);
 
+router.get("/mine", auth(Role.CUSTOMER), reviewController.getMyReviews);
+
 router.get("/:id", validateRequest({ params: idParamsSchema }), reviewController.getSingleReview);
 
 router.patch(

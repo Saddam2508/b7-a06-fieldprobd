@@ -28,6 +28,13 @@ router.get(
   paymentController.verifyBookingCheckoutSession,
 );
 
+router.post(
+  "/cancel-session",
+  auth(Role.CUSTOMER),
+  validateRequest({ body: paymentSessionQuerySchema }),
+  paymentController.cancelBookingCheckoutSession,
+);
+
 // Get Payments (Role-based filtering in Service)
 router.get(
   "/",

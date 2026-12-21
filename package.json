@@ -4,11 +4,11 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "dev": "tsx watch src/server.ts",
-    "start": "node dist/server.js",
+    "dev": "node init && tsx watch src/server.ts",
+    "start": "node init && node dist/server.js",
     "stripe:webhook": "stripe listen --forward-to localhost:5000/api/payments/webhook",
     "test": "node --test-force-exit --import ./tests/test-runtime-shim.mjs --import tsx --test tests/*.test.ts",
-    "build": "tsup",
+    "build": "node init && tsup",
     "openapi:validate": "node scripts/validate-openapi.mjs"
   },
   "keywords": [],
@@ -37,6 +37,7 @@
     "dotenv": "^17.4.2",
     "express": "^5.2.1",
     "express-rate-limit": "^8.7.5",
+    "google-auth-library": "^11.4.1",
     "helmet": "^8.3.0",
     "http-status": "^2.1.0",
     "jsonwebtoken": "^9.0.3",

@@ -26,6 +26,31 @@ const loginUser = catchAsync(
   },
 );
 
+const googleLogin = catchAsync(async (req: Request, res: Response) => {
+  const { accessToken, refreshToken } = await authService.authenticateWithGoogle(req.body.idToken);
+
+  res.cookie("accessToken", accessToken, authCookies.access);
+  res.cookie("refreshToken", refreshToken, authCookies.refresh);
+
+  sendResponse(res, {
+    success: true,
+    statusCode: httpStatus.OK,
+    message: "User logged in successfully",
+    data: { authenticated: true },
+  });
+});
+
+const linkGoogleAccount = catchAsync(async (req: Request, res: Response) => {
+  const result = await authService.linkGoogleIdentity(req.user!.id, req.body.idToken);
+
+  sendResponse(res, {
+    success: true,
+    statusCode: httpStatus.OK,
+    message: "Google account linked successfully",
+    data: result,
+  });
+});
+
 const refreshToken = catchAsync(
   async (req: Request, res: Response, next: NextFunction) => {
     const refreshToken = req.cookies.refreshToken;
@@ -119,6 +144,8 @@ const resetPassword = catchAsync(
 
 export const authController = {
   loginUser,
+  googleLogin,
+  linkGoogleAccount,
   refreshToken,
   logoutUser,
   verifyEmail,

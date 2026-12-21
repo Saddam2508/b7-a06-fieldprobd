@@ -3,10 +3,13 @@ import bcrypt from "bcryptjs";
 import { createHash, randomUUID } from "node:crypto";
 import { JwtPayload, SignOptions } from "jsonwebtoken";
 import jwt from "jsonwebtoken";
+import { Prisma } from "../../../generated/prisma/client";
+import { Role } from "../../../generated/prisma/enums";
 import config from "../../config";
 import { prisma } from "../../lib/prisma";
 import { jwtUtils } from "../../utils/jwt";
 import { otpService } from "./otp.service";
+import { googleTokenService } from "./google-token.service";
 import {
   ILoginUser,
   IRegisterUser,
@@ -27,6 +30,160 @@ const getTokenExpiry = (token: string) => {
 
 const authError = (message = "Invalid or expired refresh token", statusCode = 401) =>
   Object.assign(new Error(message), { statusCode });
+
+const issueAuthTokens = async (user: {
+  id: string;
+  name: string;
+  email: string;
+  role: Role;
+}) => {
+  const sessionId = randomUUID();
+  const refreshJwtPayload = {
+    id: user.id,
+    name: user.name,
+    email: user.email,
+    role: user.role,
+    sid: sessionId,
+    jti: randomUUID(),
+  };
+
+  const refreshToken = jwtUtils.createToken(
+    refreshJwtPayload,
+    config.jwt_refresh_secret,
+    config.jwt_refresh_expires_in as SignOptions,
+  );
+
+  await prisma.authSession.create({
+    data: {
+      id: sessionId,
+      userId: user.id,
+      refreshTokenHash: hashRefreshToken(refreshToken),
+      expiresAt: getTokenExpiry(refreshToken),
+    },
+  });
+
+  return {
+    accessToken: jwtUtils.createToken(
+      refreshJwtPayload,
+      config.jwt_access_secret,
+      config.jwt_access_expires_in as SignOptions,
+    ),
+    refreshToken,
+  };
+};
+
+const googleAccountError = (message: string, statusCode: number) =>
+  Object.assign(new Error(message), { statusCode });
+
+const findGoogleIdentity = (googleSub: string) =>
+  prisma.googleIdentity.findUnique({
+    where: { googleSub },
+    include: { user: true },
+  });
+
+const ensureGoogleAccountCanAuthenticate = (user: {
+  activeStatus: string;
+  isEmailVerified: boolean;
+}) => {
+  if (user.activeStatus === "BAN") {
+    throw googleAccountError("Your account has been blocked. Please contact support.", 403);
+  }
+  if (!user.isEmailVerified) {
+    throw googleAccountError("Please verify your email before logging in.", 403);
+  }
+};
+
+const authenticateWithGoogle = async (idToken: string) => {
+  const identity = await googleTokenService.verifyGoogleIdToken(idToken);
+  const linkedIdentity = await findGoogleIdentity(identity.googleSub);
+  if (linkedIdentity) {
+    ensureGoogleAccountCanAuthenticate(linkedIdentity.user);
+    return issueAuthTokens(linkedIdentity.user);
+  }
+
+  const existingUser = await prisma.user.findFirst({
+    where: { email: { equals: identity.email, mode: "insensitive" } },
+  });
+  if (existingUser) {
+    if (existingUser.activeStatus === "BAN") {
+      throw googleAccountError("Your account has been blocked. Please contact support.", 403);
+    }
+    throw googleAccountError(
+      "An account with this email already exists. Log in and link Google from your account.",
+      409,
+    );
+  }
+
+  try {
+    const user = await prisma.$transaction(async (tx) => {
+      const createdUser = await tx.user.create({
+        data: {
+          name: identity.name,
+          email: identity.email,
+          password: await bcrypt.hash(randomUUID(), 10),
+          isEmailVerified: true,
+          role: Role.CUSTOMER,
+          profile: { create: {} },
+        },
+        select: { id: true, name: true, email: true, role: true },
+      });
+      await tx.googleIdentity.create({
+        data: { googleSub: identity.googleSub, userId: createdUser.id },
+      });
+      return createdUser;
+    });
+    return issueAuthTokens(user);
+  } catch (error) {
+    if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== "P2002") {
+      throw error;
+    }
+
+    const concurrentlyLinkedIdentity = await findGoogleIdentity(identity.googleSub);
+    if (concurrentlyLinkedIdentity) {
+      ensureGoogleAccountCanAuthenticate(concurrentlyLinkedIdentity.user);
+      return issueAuthTokens(concurrentlyLinkedIdentity.user);
+    }
+
+    throw googleAccountError(
+      "An account with this email already exists. Log in and link Google from your account.",
+      409,
+    );
+  }
+};
+
+const linkGoogleIdentity = async (userId: string, idToken: string) => {
+  const identity = await googleTokenService.verifyGoogleIdToken(idToken);
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    include: { googleIdentity: true },
+  });
+  if (!user) throw googleAccountError("User not found", 404);
+  ensureGoogleAccountCanAuthenticate(user);
+  if (user.email.toLowerCase() !== identity.email) {
+    throw googleAccountError("The Google account email must match your account email", 403);
+  }
+
+  const existingIdentity = await findGoogleIdentity(identity.googleSub);
+  if (existingIdentity) {
+    if (existingIdentity.userId === user.id) return { linked: true };
+    throw googleAccountError("This Google account is already linked to another user", 409);
+  }
+  if (user.googleIdentity) {
+    throw googleAccountError("A Google account is already linked to this user", 409);
+  }
+
+  try {
+    await prisma.googleIdentity.create({
+      data: { googleSub: identity.googleSub, userId: user.id },
+    });
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+      throw googleAccountError("This Google account is already linked to another user", 409);
+    }
+    throw error;
+  }
+  return { linked: true };
+};
 
 // ========================================
 // 1. REGISTER USER
@@ -221,43 +378,7 @@ const loginUser = async (payload: ILoginUser) => {
     );
   }
 
-  const sessionId = randomUUID();
-  const refreshJwtPayload = {
-    id: user.id,
-    name: user.name,
-    email: user.email,
-    role: user.role,
-    sid: sessionId,
-    jti: randomUUID(),
-  };
-
-  const refreshToken = jwtUtils.createToken(
-    refreshJwtPayload,
-    config.jwt_refresh_secret,
-    config.jwt_refresh_expires_in as SignOptions,
-  );
-
-  await prisma.authSession.create({
-    data: {
-      id: sessionId,
-      userId: user.id,
-      refreshTokenHash: hashRefreshToken(refreshToken),
-      expiresAt: getTokenExpiry(refreshToken),
-    },
-  });
-
-  const jwtPayload = { ...refreshJwtPayload };
-
-  const accessToken = jwtUtils.createToken(
-    jwtPayload,
-    config.jwt_access_secret,
-    config.jwt_access_expires_in as SignOptions,
-  );
-
-  return {
-    accessToken,
-    refreshToken,
-  };
+  return issueAuthTokens(user);
 };
 
 // ========================================
@@ -489,6 +610,8 @@ export const authService = {
   verifyEmail,
   resendVerificationOtp,
   loginUser,
+  authenticateWithGoogle,
+  linkGoogleIdentity,
   refreshToken,
   revokeSession,
   cleanupExpiredSessions,

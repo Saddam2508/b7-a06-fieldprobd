@@ -22,6 +22,9 @@ export const userProfileUpdateSchema = z.object({
 }).refine((value) => Object.keys(value).length > 0);
 
 export const loginSchema = z.object({ email, password: z.string().min(1).max(128) });
+export const googleIdTokenSchema = z.object({
+  idToken: z.string().min(1).max(8192),
+});
 export const emailOtpSchema = z.object({ email, otp: z.string().regex(/^\d{6}$/) });
 export const emailSchema = z.object({ email });
 export const resetPasswordSchema = z.object({

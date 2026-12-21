@@ -23,6 +23,17 @@ model User {
   payments          Payment[]
   auditLogs         AuditLog[]
   authSessions      AuthSession[]
+  googleIdentity    GoogleIdentity?
 
   @@map("users")
+}
+
+model GoogleIdentity {
+  id        String   @id @default(uuid())
+  googleSub String   @unique @db.VarChar(255)
+  userId    String   @unique
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@map("google_identities")
 }
